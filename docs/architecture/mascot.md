@@ -1,0 +1,39 @@
+# Mascot, weather and ground
+
+Moved verbatim from CLAUDE.md's Architecture section; CLAUDE.md links here.
+
+### Mascot & weather
+
+**The mascot block carries two numbers, on three layers.** The pet and its sky are the **5h session**;
+the ground under its feet is the **week**:
+
+- `MetricsStore.mascotEmotion` reads `blockFraction` **alone**, and `WeatherCondition.from(emotion)`
+  derives the sky from it — so face and weather can never disagree, and the whole scene means one
+  thing. It used to read `max(5h, weekly)`, which meant a stormy pet could be caused by either limit
+  with no way to tell which. Don't fold weekly back in; that makes the ground redundant and the face
+  ambiguous again (`MascotEmotionTests` pins both directions).
+- `GroundCondition` is the weekly fraction as terrain, drawn from `GroundArt` into its own matrix.
+  Terrain suits the slower clock: a session resets several times a day, a week once.
+
+Ground and mascot share the **same 16×16 lattice in the same `pet × pet` frame**, so their rows line up
+exactly — that is what lets them be separate matrices. The pet's art ends at **row 11** (feet), so
+ground owns rows 11 and below and the two can never overlap, and neither has to know about the other.
+Row 12 is the surface the feet land on and must never be empty; an empty cell there is a hole, and the
+pet reads as levitating over a floating slab. Weather is **not** on that lattice — it is 16×22 in a
+taller `pet × sky` frame, deliberately, so the sky sits above the pet; its cell size can therefore
+differ from the mascot's. `GroundView` has no `TimelineView`: ground doesn't move.
+
+Adding a mood or a ground state is cheap — the art is parametric (`Eyes × Arms × Accent`) — and that
+is exactly the trap. Two states can easily compose to the *same drawing*: the enum then has nine cases,
+every test passes, and the user sees seven. `ArtDistinctnessTests` enforces a measured floor of 6
+differing pixels; it caught seven collisions the first time it ran, three of them newly introduced.
+Render `CLAUDEPET_MASCOT` and look, too — it lays every mood, sky and ground out in rows, with the pet
+composited over the ground so a stray pixel in the feet is obvious.
+
+One-shot moments (`WeatherEvent.confetti`, `.lightningStrike`) are edge-detected in
+`detectWeatherEdges()` at the end of each `recompute()`, queued, and drained once by `ContentView`;
+nothing fires on the first pass after launch.
+
+`MascotEngine` and `WeatherEngine` are deliberately plain `@MainActor` classes, **not** `@Observable`
+— they're mutated inside `TimelineView` draw closures, and observation there would cause re-render
+loops. Same reason the edge-detection state in `MetricsStore` is `@ObservationIgnored`.
