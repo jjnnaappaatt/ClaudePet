@@ -45,8 +45,9 @@ swift test            # data-engine unit tests
 open ClaudePet.app
 ```
 
-A PR should leave `swift test` green — CI runs it on every push/PR (`.github/workflows/test.yml`,
-macOS 15 / Swift 6). There's no external dependency to resolve (`Package.swift` has none), so
+A PR should leave `swift test` green — CI runs it on every push to main, and on a PR only when it touches
+`Package.swift`, `Package.resolved`, `Sources/`, `Tests/` or `.github/` (`.github/workflows/test.yml`,
+`.github/scripts/ci-select.sh`; macOS 15 / Swift 6). There's no external dependency to resolve (`Package.swift` has none), so
 `swift test` works offline right after cloning.
 
 **Write deterministic tests.** Anything that touches `Date()`/`Calendar.current` without pinning
