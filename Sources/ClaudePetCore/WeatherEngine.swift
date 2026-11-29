@@ -24,7 +24,7 @@ public final class WeatherEngine {
         static let bolt: UInt8 = 12
         static let confettiA: UInt8 = 13     // confetti also reuses coral(1), belly(2), white(4)
     }
-    private static let confettiPalette: [UInt8] = [1, 2, 4, 11, 13]
+    static let confettiPalette: [UInt8] = [1, 2, 4, 11, 13]
 
     /// Rain speeds in grid **rows per second**. They are capped by the frame rate, not by taste:
     /// `AnimationRate.standard` has to exceed the fastest of these or drops skip rows between frames

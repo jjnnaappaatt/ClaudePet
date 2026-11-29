@@ -4,17 +4,21 @@ Moved verbatim from CLAUDE.md's Architecture section; CLAUDE.md links here.
 
 ### The gauge value chain (spread across several files — read this before touching a gauge)
 
-`blockFraction` / `weeklyFraction` resolve in order:
+`gaugeFraction(_:unit:now:)` (wrapped by `blockFraction` / `weeklyFraction`) resolves in order, and
+`gaugeSource` names the step it landed on (`GaugeSource`: `server`, `fitted`, `anchor`, `plan`,
+`custom`, published in live.json):
 
-1. **Server-driven** — `serverUsage` from the statusline cache, if fresh (`serverDataMaxAge` = 30 min)
-   and its window hasn't already reset (`ServerLimit.isUsable`). This is Claude's real %, and drives
+1. **Server-driven** — `serverLimit(_:now:)`: `serverUsage` from the statusline cache, if fresh
+   (`serverDataMaxAge` = 30 min) and its window hasn't already reset (`ServerLimit.isUsable`). This is Claude's real %, and drives
    the `live` badge plus the real reset date.
 2. Otherwise `value / budget`, where `budget` comes from `blockBudget` / `weeklyBudget`:
    unexpired fitted budget → `PeakEstimator` anchor over your completed windows ×
-   `(1 + peakHeadroom)` → plan estimate → custom. `budgetSource` (`.auto`/`.plan`/`.custom`) is a
-   UI facade over the `autoPeakBudget` / `autoBudgetFromPlan` flags.
-   `budgetBasisDescription(for:)` must stay honest about which one is active, **per gauge** — there
-   are two very different denominators behind "Auto" and the two gauges are often on different ones.
+   `(1 + peakHeadroom)` → plan estimate → custom. `estimateSource(_:unit:now:)` picks that step once;
+   the budget functions and `budgetBasisDescription(for:)` both switch on it, so the sentence can't
+   name a different denominator from the one the gauge divides by — keep it that way, **per gauge**:
+   there are two very different denominators behind "Auto" and the two gauges are often on different
+   ones. `budgetSource` (`.auto`/`.plan`/`.custom`, no relation) is a UI facade over the
+   `autoPeakBudget` / `autoBudgetFromPlan` flags.
 
 **A fitted budget expires by age (`calibrationExpiry`, 14 days), never by window reset.** A reset
 expires the *percentage*; the limit belongs to the plan. Tying the budget to the window discarded a

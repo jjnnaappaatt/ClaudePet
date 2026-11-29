@@ -62,6 +62,7 @@ import Foundation
     }
 
     private func store(statusline: String? = nil, codex: String? = nil, history: Bool = true,
+                       extra: [UsageEntry] = [],
                        configure: (MetricsStore) -> Void = { _ in }) -> MetricsStore {
         let s = TestSupport.store(defaults: freshDefaults())
         s.calendar = TestSupport.utc
@@ -69,7 +70,7 @@ import Foundation
         if let statusline { s.statuslineCachePath = statusline }
         if let codex { s.codexUsageCachePath = codex }
         configure(s)
-        s.ingestForTesting(entries(history: history))
+        s.ingestForTesting(entries(history: history) + extra)
         s.recompute(now: Self.now)
         return s
     }
@@ -129,12 +130,21 @@ import Foundation
 
     @Test func anchorAndPlanFollowCompletedHistoryPerGauge() {
         // A completed 5h block exists, a completed week doesn't: the gauges land on different
-        // denominators — which `budgetBasisDescription(for: .weekly)` misnames as "your own history",
-        // the reason `source` must never be read off that string.
+        // denominators, and each gauge's basis sentence names its own. The weekly one used to say
+        // "your own history" here, because it looked at either gauge's history.
         let s = store()
         #expect(sources(s) == (.anchor, .plan))
-        #expect(s.budgetBasisDescription(for: .weekly).contains("history"))
+        #expect(s.budgetBasisDescription(for: .block).contains("history"))
+        #expect(s.budgetBasisDescription(for: .weekly) == "a tier-scaled plan estimate")
         #expect(sources(store(history: false)) == (.plan, .plan))
+        // One turn ten days back completes a weekly window, so the weekly gauge reaches its anchor;
+        // a fresh 5h fit keeps the session gauge off it, so the weekly one gets there on its own.
+        let lastWeek = TestSupport.entry(at: Self.now.addingTimeInterval(-10 * 86_400),
+                                         model: "claude-sonnet-4-6", input: 900_000, output: 100_000)
+        let weekly = store(history: false, extra: [lastWeek]) {
+            $0.lastCalibratedAt = Self.now.addingTimeInterval(-3600)
+        }
+        #expect(sources(weekly) == (.fitted, .anchor))
     }
 
     @Test func planAndCustomWhenAutoIsOff() {
@@ -227,7 +237,7 @@ import Foundation
         let skies = WeatherCondition.allCases.map { WeatherEngine.staticFrame(for: $0) }
         var used = Set((faces + grounds + skies).flatMap { $0.flatMap { $0 } })
         // Confetti is never in a static frame but is drawn from the same palette.
-        used.formUnion([1, 2, 4, 11, 13])
+        used.formUnion(WeatherEngine.confettiPalette)
         used.remove(0)
         let palette = store().liveSnapshot(now: Self.now).mascot.palette
         for i in used.sorted() {

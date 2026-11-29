@@ -101,9 +101,9 @@ All amounts are **notional API-equivalent** USD at list prices, always cache-inc
 
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
-| `emotion` | string | — | The pet's mood, from the 5h gauge (`MascotEmotion` raw value). |
-| `ground` | string | — | The terrain, from the weekly gauge (`GroundCondition` raw value). |
-| `weather` | string | — | The sky, from the mood (`WeatherCondition` raw value). Present even when `sky` is null. |
+| `emotion` | string | — | The pet's mood, from the 5h gauge: `sleeping` (no session), `celebrating`, `happy`, `content`, `neutral`, `focused`, `worried`, `alarmed`, `exhausted`, emptiest to fullest. |
+| `ground` | string | — | The terrain, from the weekly gauge: `lush`, `grassy`, `dry`, `sparse`, `cracked`, emptiest to fullest. |
+| `weather` | string | — | The sky, from the mood: `clearSky`, `sunny`, `partlyCloudy`, `cloudy`, `overcast`, `drizzle`, `storm`, `heavyStorm`. Present even when `sky` is null. |
 | `grid` | 16 arrays of 16 integers | palette index | Pet and ground on one lattice, rows top to bottom. The static resting face for `emotion`, never an animation frame or the user's custom images; the pet wins a shared cell (they never share one). 0 is transparent. |
 | `sky` | 22 arrays of 16 integers, or null | palette index | The static weather frame for `weather`, drawn behind and above the 16×16 grid (bottom-aligned). Null when weather effects are off. |
 | `palette` | object | `#RRGGBB` | Palette index, as a string key, to colour. Covers every non-zero index `grid` and `sky` can hold. |

@@ -174,7 +174,7 @@ public final class MetricsStore {
     /// The calendar every day, week and cycle boundary in `recompute()` is cut on. Injectable only so
     /// a test can pin it: the live snapshot's golden fixture holds reset epochs, and with
     /// `Calendar.current` those move with the time zone of whichever machine runs the suite.
-    @ObservationIgnored var calendar = Calendar.current
+    @ObservationIgnored var calendar = Calendar.autoupdatingCurrent
 
     public var lastUpdated: Date?
     public var isLoading = false
@@ -737,13 +737,13 @@ public final class MetricsStore {
     /// `now` only decides whether a fitted budget has aged out — injectable so tests don't depend
     /// on the wall clock (see `CalibrationTests`).
     public func blockBudget(unit: BudgetUnit, now: Date = Date()) -> Double {
-        budget(.block, from: budgetSource(.block, unit: unit, now: now), unit: unit)
+        budget(.block, from: estimateSource(.block, unit: unit, now: now), unit: unit)
     }
 
     /// Which denominator a gauge divides by when Claude's own % isn't usable. The budget functions
-    /// switch on this, so the source the live snapshot reports is the one the gauge actually used —
-    /// never inferred from `budgetBasisDescription`, whose fallback order is close but not the same.
-    public func budgetSource(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> GaugeSource {
+    /// and `budgetBasisDescription` switch on this, so the source the live snapshot reports and the
+    /// sentence Settings shows both name the denominator the gauge actually used.
+    public func estimateSource(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> GaugeSource {
         if autoPeakBudget {
             // A fitted cap is the most accurate anchor, and it does NOT expire when the window
             // resets — what resets is the percentage, not Claude's limit, which is a property of
@@ -759,9 +759,9 @@ public final class MetricsStore {
         return autoBudgetFromPlan ? .plan : .custom
     }
 
-    /// Where a gauge's fraction comes from: Claude's real % first, else `budgetSource`.
+    /// Where a gauge's fraction comes from: Claude's real % first, else `estimateSource`.
     public func gaugeSource(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> GaugeSource {
-        serverLimit(window, now: now) != nil ? .server : budgetSource(window, unit: unit, now: now)
+        serverLimit(window, now: now) != nil ? .server : estimateSource(window, unit: unit, now: now)
     }
 
     private func budget(_ window: GaugeWindow, from source: GaugeSource, unit: BudgetUnit) -> Double {
@@ -773,7 +773,7 @@ public final class MetricsStore {
             if block { return unit == .tokens ? Double(plan.tokenBudget) : plan.costBudget }
             return unit == .tokens ? Double(plan.weeklyTokenBudget) : plan.weeklyCostBudget
         // A fit and a custom budget live in the same stored fields — calibration writes there.
-        // `.server` never reaches here: `budgetSource` doesn't return it.
+        // `.server` never reaches here: `estimateSource` doesn't return it.
         case .fitted, .custom, .server:
             if block { return unit == .tokens ? Double(tokenBudget) : costBudget }
             return unit == .tokens ? Double(weeklyTokenBudget) : weeklyCostBudget
@@ -783,7 +783,7 @@ public final class MetricsStore {
     /// Clamped [0,1] fill for a gauge: Claude's real utilization when usable, else used ÷ budget.
     public func gaugeFraction(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> Double {
         if let s = serverLimit(window, now: now) { return s.fraction }
-        let budget = budget(window, from: budgetSource(window, unit: unit, now: now), unit: unit)
+        let budget = budget(window, from: estimateSource(window, unit: unit, now: now), unit: unit)
         guard budget > 0 else { return 0 }
         let value = window == .block ? blockValue(unit: unit) : weeklyValue(unit: unit)
         return min(1, max(0, value / budget))
@@ -820,7 +820,7 @@ public final class MetricsStore {
     }
 
     public func weeklyBudget(unit: BudgetUnit, now: Date = Date()) -> Double {
-        budget(.weekly, from: budgetSource(.weekly, unit: unit, now: now), unit: unit)
+        budget(.weekly, from: estimateSource(.weekly, unit: unit, now: now), unit: unit)
     }
 
     /// Auto budget = your heaviest completed weekly window + headroom, in the gauge's unit.
@@ -1420,22 +1420,22 @@ public final class MetricsStore {
         let stamp = window == .block ? lastCalibratedAt : weeklyCalibratedAt
         let expired = window == .block ? blockFitIsExpired() : weeklyFitIsExpired()
         let percent = window == .block ? blockFitPercent : weeklyFitPercent
-        if let stamp, !expired {
+        let source = estimateSource(window, unit: budgetUnit)
+        // A custom budget the Calibrate sheet wrote is still a fit, and says so while it is fresh.
+        if source == .fitted || source == .custom, let stamp, !expired {
             let age = Format.relativeAge(from: stamp)
             let at = percent.map { " at \(Int($0.rounded()))%" } ?? ""
             return calibrationWasAutomatic ? "Claude's live usage — synced \(age)\(at)"
                                            : "Claude's /usage — calibrated \(age)\(at)"
         }
-        if autoPeakBudget {
-            // Mirror `blockBudget`'s own fallback order — anchor, then plan. Reporting the custom
-            // budget here would name a number the gauge isn't using.
-            guard peakBlockWork > 0 || peakWeekWork > 0 else { return "a tier-scaled plan estimate" }
-            // Deliberately not "your ceiling ≈ Anthropic's cap". Measured on real data this ran
-            // ~3× above the real 5h limit, because a reconstructed window can straddle one of
-            // Claude's resets and hold more than one limit's worth.
-            return "a rough upper bound from your own history — it runs high, and is not Anthropic's cap"
+        switch source {
+        // Deliberately not "your ceiling ≈ Anthropic's cap". Measured on real data this ran
+        // ~3× above the real 5h limit, because a reconstructed window can straddle one of
+        // Claude's resets and hold more than one limit's worth.
+        case .anchor: return "a rough upper bound from your own history — it runs high, and is not Anthropic's cap"
+        case .plan: return "a tier-scaled plan estimate"
+        case .fitted, .custom, .server: return "your custom budget"
         }
-        return autoBudgetFromPlan ? "a tier-scaled plan estimate" : "your custom budget"
     }
 
     /// The 5h gauge's basis — kept for callers that predate the split.
@@ -1580,7 +1580,6 @@ public final class MetricsStore {
     /// The pet's ambient sky, derived from the same mood the face shows — so the two always agree,
     /// and the whole scene means one thing: your 5-hour session.
     public var weatherCondition: WeatherCondition { .from(mascotEmotion) }
-    public func weatherCondition(now: Date) -> WeatherCondition { .from(mascotEmotion(now: now)) }
 
     /// The ground under the pet: the **weekly** limit. Unlike the mood there is no idle state — a
     /// week keeps running whether or not a session is active, so the terrain always says something.

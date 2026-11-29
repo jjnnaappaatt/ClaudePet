@@ -25,6 +25,8 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   "open /stats" — that's the one step only Claude Code can take.
 
 ### Changed
+- The paused and Reduce Motion clear sky always shows the sun's rays. It used to freeze on whichever
+  half of the twinkle the animation had reached, so a paused clear sky sometimes had none.
 - **Memory: cold-start peak 450–488 MB → 206 MB, settled 170–202 MB → 116–152 MB.** Each 1 MB
   chunk of a transcript was being kept alive until the whole file was read, so the peak was the size
   of your largest transcript (215 MB here). The scanner's per-file cache also stops keeping Claude
