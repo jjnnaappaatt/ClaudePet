@@ -14,8 +14,9 @@ change, and bump `version` when a field changes meaning or goes away.
   `generatedAt` and `validUntil` blanked; equal bytes are not rewritten.
 - **At least every 5 minutes** from the app's 30 s idle tick, with a fresh `generatedAt`, so a
   reader can tell a quiet ClaudePet from a dead one.
-- **Never by `swift test` or a `CLAUDEPET_*` render path.** Only the normal app flow installs the
-  writer.
+- **Never by `swift test`, a `CLAUDEPET_*` render path or a throwaway diagnostic run**
+  (`CLAUDEPET_PANELFIT`, `_OPENDASHBOARD`, `_OPENSETTINGS`, `_NOLIVE`). Only the normal app flow
+  installs the writer; `CLAUDEPET_HEARTBEAT` keeps it, which is how the writer is checked.
 - **Outside `~/.claude/projects`**, the folder ClaudePet watches, and not one of the side files it
   stats, so a write never triggers a scan.
 
