@@ -39,7 +39,8 @@ struct BudgetGauge: View {
                 """
         }
         return "Approximate — the % is measured against \(metrics.budgetBasisDescription)."
-            + (metrics.lastCalibratedAt != nil && metrics.calibrationIsStale
+            // No stamp check of its own: `calibrationIsStale` fires only for a gauge holding a fit.
+            + (metrics.calibrationIsStale
                ? " A limit reset since you calibrated; re-calibrate in Settings to re-align." : "")
     }
 

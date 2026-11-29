@@ -15,8 +15,10 @@ All notable changes to ClaudePet are documented here. Format loosely follows
 ### Fixed
 - **A budget you type no longer reads as calibrated.** Editing a Custom session or weekly budget
   drops that gauge's calibration, so Settings calls it "your custom budget" and live.json reports
-  `custom`; an untouched fit reports `fitted` under Custom as well as Auto. The gauges' figures don't
-  change.
+  `custom`; an untouched fit reports `fitted` under Custom as well as Auto, and only in the unit it
+  was fitted in (a $ budget stays custom after a Tokens calibrate). A gauge with no fit is no longer
+  called stale calibration, and "Last calibrated" no longer reads "20786d ago" after a relaunch. The
+  gauges' figures don't change.
 - **The weekly gauge's caption no longer truncates.** Beside a long reset countdown it read
   "8.8M work used this…"; it now drops words instead ("8.8M work this week", then "8.8M work").
 - **The dashboard's /stats panel is live and matches `/stats` exactly.** Claude Code writes

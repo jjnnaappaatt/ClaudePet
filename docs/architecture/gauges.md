@@ -20,23 +20,37 @@ Moved verbatim from CLAUDE.md's Architecture section; CLAUDE.md links here.
    ones. `budgetSource` (`.auto`/`.plan`/`.custom`, no relation) is a UI facade over the
    `autoPeakBudget` / `autoBudgetFromPlan` flags.
 
-**`fitted` means an untouched fit; `custom` means typed.** A fit and a typed budget share the same
-stored fields (`tokenBudget` and friends), so the stamp is what tells them apart: an unexpired
-`lastCalibratedAt` / `weeklyCalibratedAt` reports `fitted` under Auto *and* Custom (Plan divides by
-the plan's figures, so it stays `plan`). Typing over a gauge's budget in Settings goes through
-`setBudgetByHand`, which drops that gauge's stamp and fit % only, so it reads `custom` — a typed
-number, or a fit edited by hand — and its basis sentence stops saying "calibrated". The next fit
-stamps it again. Keep the clear at that boundary: both fit writers assign the fields *before*
-stamping them, and `loadConfig` / `init` assign them too, so a `didSet` would fire on every one.
-The denominator is the same stored field either way, so only the label moves. The weekly stamp's
-copy-from-5h migration in `loadConfig` runs only for pre-v0.5.0 prefs (no
-`calibrationWasAutomatic` key); after that a missing weekly stamp is deliberate.
+**`fitted` means an untouched fit in the unit shown; anything unproven is `custom`.** A fit and a
+typed budget share the same stored fields (`tokenBudget` and friends), so one predicate,
+`holdsUntouchedFit(_:unit:now:)`, decides `fitted`: an unexpired `lastCalibratedAt` /
+`weeklyCalibratedAt` **and** that stamp's fit having written the unit's field
+(`blockFitUnits` / `weeklyFitUnits`). `estimateSource` reads it, and through it the basis sentence,
+the stale-calibration copy and live.json; don't test a stamp anywhere else. It holds under Auto and
+Custom alike (Plan divides by the plan's figures, so it stays `plan`).
+- Typing over a gauge's budget in Settings goes through `setBudgetByHand`, which drops that gauge's
+  stamp and fit % only (rule (a)). Keep the clear at that boundary: both fit writers assign the
+  fields *before* stamping them, and `loadConfig` / `init` assign them too, so a `didSet` would fire
+  on every one.
+- A fit stamps only the units it wrote. The Calibrate sheet writes the unit on screen, and nothing for
+  a gauge whose % was left blank, though it still stamps both gauges; a statusline fit writes every
+  unit with usage to divide. A $ budget typed by hand, then a Tokens calibrate, stays `custom` in $.
+- Under Auto an unexpired stamp the shown unit isn't covered by still divides by the stored field,
+  as before the units were recorded, and reads `custom`. Only the label moves, never a figure.
+- Prefs from before the units were recorded: an automatic fit loads as both units, a sheet fit as
+  neither (the prefs don't say which unit was on screen). The weekly stamp's copy-from-5h migration
+  runs only for pre-v0.5.0 prefs (no `calibrationWasAutomatic` key); after that a missing weekly
+  stamp is deliberate. A stored 5h stamp of `0` (the old sentinel) loads as absent.
+- Both persisters write the fit fields through `persistFits`, by presence: a nil stamp is removed,
+  never written as `0`, which came back as a 1970 fit ("Last calibrated 20786d ago").
 
 **A fitted budget expires by age (`calibrationExpiry`, 14 days), never by window reset.** A reset
 expires the *percentage*; the limit belongs to the plan. Tying the budget to the window discarded a
 good fit 4–5× a day and showed the local anchor instead — 6.2M against a real ~1.9M.
-`blockCalibrationIsStale` / `weeklyCalibrationIsStale` survive only as the "same window?" test that
-`shouldAcceptFit` needs; don't wire them back into the budget.
+The private `blockReadingPredatesWindow` / `weeklyReadingPredatesWindow` survive only as the "same
+window?" test that `shouldAcceptFit` needs (true with no stamp); don't wire them back into the
+budget. The public `blockCalibrationIsStale` / `weeklyCalibrationIsStale` / `calibrationIsStale` are
+the tooltip's "a limit reset since you calibrated": true only while that gauge reads `fitted` and its
+window has reset since. No fit is never stale.
 
 **Newer is not better.** `budget = used ÷ %` has error ∝ 1/%, so a window that just reset (10–12%)
 gives a far worse fit than one near its limit — the same cap read anywhere from 1.87M to 3.16M
@@ -65,7 +79,7 @@ the same fields the Calibrate sheet does so step 1 of the list above picks them 
 also phase-aligns our own windows to `resetsAt`, which is what keeps step 2's numerator honest.
 
 **The two gauges are independent everywhere in this path.** They reset on different clocks, so they
-carry separate stamps (`lastCalibratedAt` / `weeklyCalibratedAt`), separate staleness
+carry separate stamps (`lastCalibratedAt` / `weeklyCalibratedAt`), separate units, separate staleness
 (`blockCalibrationIsStale` / `weeklyCalibrationIsStale`), separate noise-floor checks, and separate
 `budgetBasisDescription(for:)` strings. Coupling them meant every 5h rollover — several a day —
 expired a perfectly good weekly fit (22M → 57M). Don't re-merge them, and don't let one side's

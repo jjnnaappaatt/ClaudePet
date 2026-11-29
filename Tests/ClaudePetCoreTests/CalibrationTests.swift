@@ -49,11 +49,11 @@ import Foundation
     }
 
     /// Staleness flips once a weekly reset has moved past the calibration moment — the cue
-    /// to re-sync. Never-calibrated also reads as stale.
+    /// to re-sync. Never calibrated is not stale: there is no fit to re-align.
     @Test func calibrationStaleFlipsAcrossWeeklyReset() {
         let store = TestSupport.store(defaults: freshDefaults())
         let now1 = Date(timeIntervalSince1970: 1_780_000_000)
-        #expect(store.calibrationIsStale(now: now1) == true)   // never calibrated
+        #expect(store.calibrationIsStale(now: now1) == false)  // never calibrated
 
         // Calibrate just inside the current weekly window → fresh. Both stamps, as
         // `calibrateLimits` sets them: the 5h and weekly calibrations expire independently.
