@@ -125,8 +125,8 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
         return try s.encoded()
     }
 
-    /// The widget's pet over its ground on one lattice: the pet wins, though by construction they
-    /// never share a cell (the pet ends at row 11, the ground owns 11 and below on empty cells).
+    /// The widget's pet over its ground on one lattice. The pet wins a shared cell, though by
+    /// construction there is none (docs/architecture/mascot.md).
     public static func grid(emotion: MascotEmotion, ground: GroundCondition) -> [[UInt8]] {
         let pet = MascotArt.face(emotion)
         let soil = GroundArt.matrix(for: ground)

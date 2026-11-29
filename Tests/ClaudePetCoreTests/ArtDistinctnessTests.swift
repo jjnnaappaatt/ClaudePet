@@ -49,7 +49,8 @@ import Foundation
         let all = WeatherCondition.allCases
         for i in 0 ..< all.count {
             for j in (i + 1) ..< all.count {
-                let d = pixelsDiffering(WeatherEngine.staticFrame(for: all[i]), WeatherEngine.staticFrame(for: all[j]))
+                let d = pixelsDiffering(WeatherEngine.staticFrame(for: all[i]),
+                                        WeatherEngine.staticFrame(for: all[j]))
                 #expect(d >= Self.minPixels,
                         "\(all[i].rawValue) and \(all[j].rawValue) differ by only \(d)px")
             }
