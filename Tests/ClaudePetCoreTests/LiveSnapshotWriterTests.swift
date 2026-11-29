@@ -79,6 +79,39 @@ import Foundation
                 == Int(due.timeIntervalSince1970))
     }
 
+    /// No write→scan loop. The store scans on an FSEvents callback from `watchedRoots` (or the
+    /// periodic full walk, which ignores content), and an idle tick recomputes only when a clock
+    /// deadline passes or a `sideFileTriggerPaths` mtime moves. So the writer's real path, kept out
+    /// of both, cannot start either — checked on the shipped paths alone, with no file written and
+    /// no watcher running, so no other session on the machine can move the result.
+    @MainActor
+    @Test func theLivePathIsOutsideEveryScanAndRecomputeTrigger() {
+        func standardized(_ path: String) -> String {
+            URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        }
+        func isAtOrUnder(_ path: String, _ dir: String) -> Bool {
+            let d = standardized(dir)
+            return path == d || path.hasPrefix(d.hasSuffix("/") ? d : d + "/")
+        }
+        let live = standardized(LiveSnapshotWriter.standardURL.path)
+
+        #expect(!MetricsStore.watchedRoots.isEmpty)
+        for root in MetricsStore.watchedRoots {
+            #expect(!isAtOrUnder(live, root.path), "live.json sits under the FSEvents root \(root.path)")
+        }
+
+        // A store on its shipped defaults — not `TestSupport.store`, which swaps the side paths for
+        // throwaway ones. Only the path strings are read; nothing is scanned or stat'd.
+        let name = "claudepet-test-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        let s = MetricsStore(defaults: d)
+        #expect(s.sideFileTriggerPaths.count >= 3)
+        for p in s.sideFileTriggerPaths {
+            #expect(!isAtOrUnder(live, p), "live.json is a side file the tick stamps: \(p)")
+        }
+    }
+
     /// The store side of liveness: an idle tick recomputes nothing but still reaches the writer,
     /// or ten quiet minutes would make a running ClaudePet look dead.
     @MainActor

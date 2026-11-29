@@ -266,8 +266,7 @@ public final class MetricsStore {
     public func start() {
         requestRefresh(.everything)
 
-        let root = UsageScanner.defaultRoot.path
-        let w = FileWatcher(paths: [root]) { [weak self] changes in
+        let w = FileWatcher(paths: Self.watchedRoots.map(\.path)) { [weak self] changes in
             Task { @MainActor in self?.requestRefresh(changes) }
         }
         w.start()
@@ -282,6 +281,11 @@ public final class MetricsStore {
         t.tolerance = 5
         tick = t
     }
+
+    /// The trees whose FSEvents start a scan. Any file written beneath one is a scan trigger, so
+    /// ClaudePet's own output (`LiveSnapshotWriter.standardURL`) must stay outside them or each write
+    /// would schedule the next — `LiveSnapshotWriterTests` holds it there.
+    public static var watchedRoots: [URL] { [UsageScanner.defaultRoot] }
 
     public func stop() {
         watcher?.stop()
@@ -387,9 +391,18 @@ public final class MetricsStore {
     /// is one of them now that Codex is read directly: without it a Codex-only session (no Claude
     /// transcript moving) would leave the row up to an hour behind.
     private func sideFileStamps() -> [Date?] {
-        [statuslineCachePath, codexUsageCachePath, statsCachePath].map {
+        sideFilePaths.map {
             (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date
         } + [codexRollouts?.latestModification()]
+    }
+
+    private var sideFilePaths: [String] { [statuslineCachePath, codexUsageCachePath, statsCachePath] }
+
+    /// Every path a write to which makes the next tick recompute: the side files above, plus the
+    /// Codex tree whose newest rollout is stamped. Same rule as `watchedRoots` — ClaudePet's own
+    /// output must not be among them.
+    var sideFileTriggerPaths: [String] {
+        sideFilePaths + [codexSessionsRoot].compactMap { $0 }
     }
 
     /// The earliest instant at which a figure could change with no new data: a day/hour rolling
