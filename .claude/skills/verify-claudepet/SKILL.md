@@ -24,6 +24,14 @@ S=.claude/skills/verify-claudepet/scripts/verify.sh
   preferences. That is what makes `CLAUDEPET_REAL=1` renders faithful. The snapshot paths never save
   prefs; the window-flow paths (`PANELFIT`, `OPENDASHBOARD`, `OPENSETTINGS`) run the normal app and
   briefly put a second widget on screen. Don't drag or resize it.
+- **Some runs write the user's real `~/.claude/claudepet/live.json`**, the file the Claude Desktop
+  pane reads: `LiveSnapshotWriter.standardURL` sits under `homeDirectoryForCurrentUser`, the same
+  home `CLAUDEPET_REAL=1` reads, and the helper sets no other. Every run that reaches the normal app
+  flow installs the writer unless the `diagnostics` list in `AppDelegate.swift` names one of its
+  vars: `CLAUDEPET_HEARTBEAT` without `CLAUDEPET_NOLIVE` writes it, and so does a
+  `CLAUDEPET_STATSDELTA` whose date doesn't parse. The render paths (`SNAPSHOT`, `DASHBOARD`,
+  `SETTINGS`, `MASCOT`, `ICON`, a parseable `STATSDELTA`) exit before it; `PANELFIT`,
+  `OPENDASHBOARD`, `OPENSETTINGS` and `NOLIVE` skip it.
 - Never kill the user's widget, and never `pkill`/`killall`. `doctor` prints the user's pid so you
   can tell the two apart. The helper kills only pids it recorded.
 
