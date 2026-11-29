@@ -109,6 +109,16 @@ public final class MetricsStore {
                                                   // is ±0.5% of the budget at 96% but ±7% at 7% —
                                                   // so a fit records its own precision and defends
                                                   // itself against noisier later samples.
+    public private(set) var blockFitUnits: Set<BudgetUnit> = Set(BudgetUnit.allCases)   // the units whose
+    public private(set) var weeklyFitUnits: Set<BudgetUnit> = Set(BudgetUnit.allCases)  // fields each
+                                                  // gauge's stamp vouches for. The Calibrate sheet
+                                                  // fits only the unit on screen and a statusline fit
+                                                  // skips a unit with nothing to divide, so a stamp
+                                                  // alone let a $ budget typed by hand read
+                                                  // "calibrated" after a Tokens calibrate. Meaningful
+                                                  // only while that gauge's stamp is set; every fit
+                                                  // writer and `loadConfig` set it, and the default
+                                                  // is what a bare stamp meant before it existed.
     public private(set) var calibrationWasAutomatic = false   // …and whether that fit came from the
                                                   // statusline cache rather than the Calibrate sheet,
                                                   // so the UI can say which without lying. One flag
@@ -167,14 +177,26 @@ public final class MetricsStore {
     /// Anchor for the fixed weekly-limit grid: the configured reset weekday + time of day,
     /// so the window resets on e.g. Monday 3:00 PM local (the default).
     public var weeklyAnchor: Date {
-        WeeklyWindowEngine.anchor(weekday: weeklyResetWeekday, hour: weeklyResetHour, minute: weeklyResetMinute)
+        WeeklyWindowEngine.anchor(weekday: weeklyResetWeekday, hour: weeklyResetHour,
+                                  minute: weeklyResetMinute, calendar: calendar)
     }
+
+    /// The calendar every day, week and cycle boundary in `recompute()` is cut on. Injectable only so
+    /// a test can pin it: the live snapshot's golden fixture holds reset epochs, and with
+    /// `Calendar.current` those move with the time zone of whichever machine runs the suite.
+    @ObservationIgnored var calendar = Calendar.autoupdatingCurrent
 
     public var lastUpdated: Date?
     public var isLoading = false
 
-    /// Fired after every recompute (used for verification heartbeats; nil in normal use).
-    public var onRecompute: (() -> Void)?
+    /// Fired after every recompute, in order. A list because two observers need it at once — the
+    /// live.json writer and the verification heartbeat — and a single slot let whichever was
+    /// installed second silently replace the first.
+    @ObservationIgnored public var onRecompute: [() -> Void] = []
+    /// Fired on every 30s timer tick, whether or not it recomputed. The live.json writer's liveness
+    /// rewrite hangs off this: an idle store skips its recomputes, so `onRecompute` alone would
+    /// leave the file looking dead after ten quiet minutes.
+    @ObservationIgnored public var onTick: [() -> Void] = []
 
     /// Fired after config is saved (e.g. so the panel can resize to a new widget scale).
     public var onConfigChange: (() -> Void)?
@@ -254,8 +276,7 @@ public final class MetricsStore {
     public func start() {
         requestRefresh(.everything)
 
-        let root = UsageScanner.defaultRoot.path
-        let w = FileWatcher(paths: [root]) { [weak self] changes in
+        let w = FileWatcher(paths: Self.watchedRoots.map(\.path)) { [weak self] changes in
             Task { @MainActor in self?.requestRefresh(changes) }
         }
         w.start()
@@ -270,6 +291,11 @@ public final class MetricsStore {
         t.tolerance = 5
         tick = t
     }
+
+    /// The trees whose FSEvents start a scan. Any file written beneath one is a scan trigger, so
+    /// ClaudePet's own output (`LiveSnapshotWriter.standardURL`) must stay outside them or each write
+    /// would schedule the next — `LiveSnapshotWriterTests` holds it there.
+    public static var watchedRoots: [URL] { [UsageScanner.defaultRoot] }
 
     public func stop() {
         watcher?.stop()
@@ -361,8 +387,8 @@ public final class MetricsStore {
         if hasScannedFromDisk, now.timeIntervalSince(lastFullWalkAt) >= Self.fullWalkInterval {
             requestRefresh(.everything)        // recomputes itself when it lands
         }
-        guard recomputeIsDue(now: now) else { return }
-        recompute(now: now)
+        if recomputeIsDue(now: now) { recompute(now: now) }
+        onTick.forEach { $0() }
     }
 
     func recomputeIsDue(now: Date) -> Bool {
@@ -375,9 +401,18 @@ public final class MetricsStore {
     /// is one of them now that Codex is read directly: without it a Codex-only session (no Claude
     /// transcript moving) would leave the row up to an hour behind.
     private func sideFileStamps() -> [Date?] {
-        [statuslineCachePath, codexUsageCachePath, statsCachePath].map {
+        sideFilePaths.map {
             (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date
         } + [codexRollouts?.latestModification()]
+    }
+
+    private var sideFilePaths: [String] { [statuslineCachePath, codexUsageCachePath, statsCachePath] }
+
+    /// Every path a write to which makes the next tick recompute: the side files above, plus the
+    /// Codex tree whose newest rollout is stamped. Same rule as `watchedRoots` — ClaudePet's own
+    /// output must not be among them.
+    var sideFileTriggerPaths: [String] {
+        sideFilePaths + [codexSessionsRoot].compactMap { $0 }
     }
 
     /// The earliest instant at which a figure could change with no new data: a day/hour rolling
@@ -386,7 +421,7 @@ public final class MetricsStore {
     /// listed here is at most an hour late rather than wrong forever.
     private func computeNextDeadline(now: Date) -> Date {
         var candidates: [Date?] = [
-            Calendar.current.dateInterval(of: .hour, for: now)?.end,
+            calendar.dateInterval(of: .hour, for: now)?.end,
             activeBlock?.endsAt,
             lastEntries.last.map { $0.timestamp.addingTimeInterval(FiveHourBlockEngine.blockDuration) },
             weekReset, cycleReset,
@@ -444,12 +479,13 @@ public final class MetricsStore {
         let entries = includeSubagents ? lastEntries : lastEntries.filter { !$0.isSidechain }
         let cycleBounds: (start: Date, end: Date)
         if let day = billingCycleDayOverride {
-            cycleBounds = AccountInfo.dayOverrideCycleBounds(day: day, now: now)
+            cycleBounds = AccountInfo.dayOverrideCycleBounds(day: day, now: now, calendar: calendar)
         } else {
-            cycleBounds = (account.billingCycleStart(now: now), account.billingCycleEnd(now: now))
+            cycleBounds = (account.billingCycleStart(now: now, calendar: calendar),
+                           account.billingCycleEnd(now: now, calendar: calendar))
         }
         let weekWin = WeeklyWindowEngine.window(anchor: weeklyAnchor, now: now)
-        let agg = Aggregator.compute(entries: entries, pricing: pricing, now: now,
+        let agg = Aggregator.compute(entries: entries, pricing: pricing, now: now, calendar: calendar,
                                      cycleWindow: cycleBounds, weekWindow: weekWin)
         today = agg.today
         week = agg.week                              // now the fixed weekly-reset window total
@@ -505,8 +541,12 @@ public final class MetricsStore {
         nextRecomputeDeadline = computeNextDeadline(now: now)
         sideFileStamp = sideFileStamps()
         detectWeatherEdges()
-        onRecompute?()
+        onRecompute.forEach { $0() }
     }
+
+    /// The next instant `recompute()` must run at even with no new data — the live snapshot's
+    /// `validUntil`.
+    public var nextRecomputeAt: Date { nextRecomputeDeadline }
 
     // MARK: - Config persistence
 
@@ -540,6 +580,8 @@ public final class MetricsStore {
         static let weeklyCalibratedAt = "weeklyCalibratedAt"
         static let blockFitPercent = "blockFitPercent"
         static let weeklyFitPercent = "weeklyFitPercent"
+        static let blockFitUnits = "blockFitUnits"
+        static let weeklyFitUnits = "weeklyFitUnits"
         static let calibrationWasAutomatic = "calibrationWasAutomatic"
         static let useStatuslineData = "useStatuslineData"
         static let weatherEffectsEnabled = "weatherEffectsEnabled"
@@ -610,13 +652,20 @@ public final class MetricsStore {
             billingCycleDayOverride = defaults.integer(forKey: Key.billingCycleDayOverride)
         }
         if defaults.object(forKey: Key.lastCalibratedAt) != nil {
-            lastCalibratedAt = Date(timeIntervalSince1970: defaults.double(forKey: Key.lastCalibratedAt))
+            // Earlier builds wrote `0` for a missing 5h stamp. Read it as absent, not as a 1970 fit:
+            // that fit was expired either way, so no figure moves, but Settings said "20786d ago".
+            let t = defaults.double(forKey: Key.lastCalibratedAt)
+            if t > 0 { lastCalibratedAt = Date(timeIntervalSince1970: t) }
         }
         if defaults.object(forKey: Key.weeklyCalibratedAt) != nil {
             weeklyCalibratedAt = Date(timeIntervalSince1970: defaults.double(forKey: Key.weeklyCalibratedAt))
-        } else {
+        } else if defaults.object(forKey: Key.calibrationWasAutomatic) == nil {
             // Migration: prefs written before the stamps were split carry one date covering both
             // gauges. Copy it across rather than treating the weekly side as never calibrated.
+            // Only for those prefs — the split build always writes `calibrationWasAutomatic` (both
+            // arrived in v0.5.0). Since then a missing weekly stamp is deliberate (a hand-typed weekly
+            // budget, or a session-only fit), and copying the 5h stamp over it would relabel a typed
+            // budget as fitted on the next launch.
             weeklyCalibratedAt = lastCalibratedAt
         }
         // Absent for budgets fitted before fit percentages were recorded — left nil, which reads as
@@ -630,6 +679,8 @@ public final class MetricsStore {
         if defaults.object(forKey: Key.calibrationWasAutomatic) != nil {
             calibrationWasAutomatic = defaults.bool(forKey: Key.calibrationWasAutomatic)
         }
+        if let u = loadFitUnits(Key.blockFitUnits, stamped: lastCalibratedAt != nil) { blockFitUnits = u }
+        if let u = loadFitUnits(Key.weeklyFitUnits, stamped: weeklyCalibratedAt != nil) { weeklyFitUnits = u }
         if defaults.object(forKey: Key.useStatuslineData) != nil {
             useStatuslineData = defaults.bool(forKey: Key.useStatuslineData)
         }
@@ -674,19 +725,7 @@ public final class MetricsStore {
         } else {
             defaults.removeObject(forKey: Key.billingCycleDayOverride)
         }
-        if let t = lastCalibratedAt {
-            defaults.set(t.timeIntervalSince1970, forKey: Key.lastCalibratedAt)
-        } else {
-            defaults.removeObject(forKey: Key.lastCalibratedAt)
-        }
-        if let t = weeklyCalibratedAt {
-            defaults.set(t.timeIntervalSince1970, forKey: Key.weeklyCalibratedAt)
-        } else {
-            defaults.removeObject(forKey: Key.weeklyCalibratedAt)
-        }
-        persistOptional(blockFitPercent, forKey: Key.blockFitPercent)
-        persistOptional(weeklyFitPercent, forKey: Key.weeklyFitPercent)
-        defaults.set(calibrationWasAutomatic, forKey: Key.calibrationWasAutomatic)
+        persistFits()
         defaults.set(useStatuslineData, forKey: Key.useStatuslineData)
         defaults.set(weatherEffectsEnabled, forKey: Key.weatherEffectsEnabled)
         defaults.set(tokenBasis.rawValue, forKey: Key.tokenBasis)
@@ -720,23 +759,75 @@ public final class MetricsStore {
     /// `now` only decides whether a fitted budget has aged out — injectable so tests don't depend
     /// on the wall clock (see `CalibrationTests`).
     public func blockBudget(unit: BudgetUnit, now: Date = Date()) -> Double {
+        budget(.block, from: estimateSource(.block, unit: unit, now: now), unit: unit)
+    }
+
+    /// Which denominator a gauge divides by when Claude's own % isn't usable. The budget functions
+    /// and `budgetBasisDescription` switch on this, so the source the live snapshot reports and the
+    /// sentence Settings shows both name the denominator the gauge actually used.
+    public func estimateSource(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> GaugeSource {
+        // A fitted cap is the most accurate anchor, and it does NOT expire when the window
+        // resets — what resets is the percentage, not Claude's limit, which is a property of
+        // the plan. Tying it to the window meant the 5h budget was discarded 4–5× a day and
+        // replaced by the local estimate, which measured ~3× high (6.2M against a real ~1.9M).
+        let fitted = holdsUntouchedFit(window, unit: unit, now: now)
         if autoPeakBudget {
-            // A fitted cap is the most accurate anchor, and it does NOT expire when the window
-            // resets — what resets is the percentage, not Claude's limit, which is a property of
-            // the plan. Tying it to the window meant the 5h budget was discarded 4–5× a day and
-            // replaced by the local estimate, which measured ~3× high (6.2M against a real ~1.9M).
-            if !blockFitIsExpired(now: now), lastCalibratedAt != nil {
-                return unit == .tokens ? Double(tokenBudget) : costBudget
-            }
-            let peak = peakBlockBudget(unit: unit)
-            if peak > 0 { return peak }
+            if fitted { return .fitted }
+            // An unexpired stamp whose fit didn't write this unit still divides by the stored field,
+            // as it did before the units were recorded, so the gauge reads the same figure. Only
+            // the name falls to `custom`: nothing vouches that the field is a fit.
+            let stamped = window == .block ? !blockFitIsExpired(now: now) : !weeklyFitIsExpired(now: now)
+            if stamped { return .custom }
+            let peak = window == .block ? peakBlockBudget(unit: unit) : peakWeeklyBudget(unit: unit)
             // No completed history yet — fall back to the plan estimate.
-            return unit == .tokens ? Double(plan.tokenBudget) : plan.costBudget
+            return peak > 0 ? .anchor : .plan
         }
-        if autoBudgetFromPlan {
-            return unit == .tokens ? Double(plan.tokenBudget) : plan.costBudget
+        // Plan divides by the plan's figures whatever the stored fields hold, so a fit lying in
+        // them is not what this gauge reads. Custom divides by those fields — the same denominator
+        // either way, so only the name differs: the fit, while it is still the user's untouched one.
+        if autoBudgetFromPlan { return .plan }
+        return fitted ? .fitted : .custom
+    }
+
+    /// The one test for "this gauge's stored budget in `unit` is a fit nobody has typed over".
+    /// `estimateSource` reads it, and through that the basis sentence, the stale-calibration copy
+    /// and live.json's `source`; nothing else decides `fitted`. Fails closed: it needs an unexpired
+    /// stamp for this gauge (`setBudgetByHand` drops it on a typed edit) *and* that stamp's fit to
+    /// have written this unit's field. Anything it can't prove is not a fit.
+    public func holdsUntouchedFit(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> Bool {
+        let stamp = window == .block ? lastCalibratedAt : weeklyCalibratedAt
+        let units = window == .block ? blockFitUnits : weeklyFitUnits
+        return !expired(stamp, now: now) && units.contains(unit)
+    }
+
+    /// Where a gauge's fraction comes from: Claude's real % first, else `estimateSource`.
+    public func gaugeSource(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> GaugeSource {
+        serverLimit(window, now: now) != nil ? .server : estimateSource(window, unit: unit, now: now)
+    }
+
+    private func budget(_ window: GaugeWindow, from source: GaugeSource, unit: BudgetUnit) -> Double {
+        let block = window == .block
+        switch source {
+        case .anchor:
+            return block ? peakBlockBudget(unit: unit) : peakWeeklyBudget(unit: unit)
+        case .plan:
+            if block { return unit == .tokens ? Double(plan.tokenBudget) : plan.costBudget }
+            return unit == .tokens ? Double(plan.weeklyTokenBudget) : plan.weeklyCostBudget
+        // A fit and a custom budget live in the same stored fields — calibration writes there.
+        // `.server` never reaches here: `estimateSource` doesn't return it.
+        case .fitted, .custom, .server:
+            if block { return unit == .tokens ? Double(tokenBudget) : costBudget }
+            return unit == .tokens ? Double(weeklyTokenBudget) : weeklyCostBudget
         }
-        return unit == .tokens ? Double(tokenBudget) : costBudget
+    }
+
+    /// Clamped [0,1] fill for a gauge: Claude's real utilization when usable, else used ÷ budget.
+    public func gaugeFraction(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> Double {
+        if let s = serverLimit(window, now: now) { return s.fraction }
+        let budget = budget(window, from: estimateSource(window, unit: unit, now: now), unit: unit)
+        guard budget > 0 else { return 0 }
+        let value = window == .block ? blockValue(unit: unit) : weeklyValue(unit: unit)
+        return min(1, max(0, value / budget))
     }
 
     /// Auto budget = your heaviest completed 5h block + headroom, in the gauge's unit.
@@ -748,12 +839,7 @@ public final class MetricsStore {
 
     /// Clamped [0,1] fill for the bar. Prefers Claude's real utilization (from the
     /// statusline cache) when available; otherwise the local budget estimate.
-    public func blockFraction(unit: BudgetUnit) -> Double {
-        if let s = serverUsage?.fiveHour, serverFresh, s.isUsable() { return s.fraction }
-        let budget = blockBudget(unit: unit)
-        guard budget > 0 else { return 0 }
-        return min(1, max(0, blockValue(unit: unit) / budget))
-    }
+    public func blockFraction(unit: BudgetUnit) -> Double { gaugeFraction(.block, unit: unit) }
 
     public func blockBurnPerHour(unit: BudgetUnit, now: Date = Date()) -> Double {
         guard let b = activeBlock else { return 0 }
@@ -775,18 +861,7 @@ public final class MetricsStore {
     }
 
     public func weeklyBudget(unit: BudgetUnit, now: Date = Date()) -> Double {
-        if autoPeakBudget {
-            if !weeklyFitIsExpired(now: now), weeklyCalibratedAt != nil {
-                return unit == .tokens ? Double(weeklyTokenBudget) : weeklyCostBudget
-            }
-            let peak = peakWeeklyBudget(unit: unit)
-            if peak > 0 { return peak }
-            return unit == .tokens ? Double(plan.weeklyTokenBudget) : plan.weeklyCostBudget
-        }
-        if autoBudgetFromPlan {
-            return unit == .tokens ? Double(plan.weeklyTokenBudget) : plan.weeklyCostBudget
-        }
-        return unit == .tokens ? Double(weeklyTokenBudget) : weeklyCostBudget
+        budget(.weekly, from: estimateSource(.weekly, unit: unit, now: now), unit: unit)
     }
 
     /// Auto budget = your heaviest completed weekly window + headroom, in the gauge's unit.
@@ -796,12 +871,7 @@ public final class MetricsStore {
         return base * (1 + peakHeadroom)
     }
 
-    public func weeklyFraction(unit: BudgetUnit) -> Double {
-        if let s = serverUsage?.sevenDay, serverFresh, s.isUsable() { return s.fraction }
-        let budget = weeklyBudget(unit: unit)
-        guard budget > 0 else { return 0 }
-        return min(1, max(0, weeklyValue(unit: unit) / budget))
-    }
+    public func weeklyFraction(unit: BudgetUnit) -> Double { gaugeFraction(.weekly, unit: unit) }
 
     /// How much budget remains (clamped ≥ 0).
     public func blockRemaining(unit: BudgetUnit) -> Double {
@@ -1056,6 +1126,40 @@ public final class MetricsStore {
         return vals.firstIndex(of: m)
     }
 
+    // MARK: - Budgets typed by hand
+
+    /// A budget the user typed into Settings. It lands in the same fields a fit writes, so this is
+    /// the one place that can tell the two apart: it drops that gauge's fit stamp and percentage,
+    /// and the gauge reads `custom` rather than `fitted` / "calibrated" from here on.
+    ///
+    /// An explicit call from the Settings binding, not a `didSet` on the fields: both fit writers
+    /// assign the fields and only then stamp them, and `loadConfig` and `init`'s plan mirror assign
+    /// them too — none of those is an edit, and a `didSet` can't tell them from one. Each gauge
+    /// drops only its own stamp, since the two fit and expire independently. An unchanged value is
+    /// not an edit: a text field can commit the number it already shows.
+    public func setBudgetByHand(_ window: GaugeWindow, tokens: Int) {
+        guard tokens != (window == .block ? tokenBudget : weeklyTokenBudget) else { return }
+        if window == .block { tokenBudget = tokens } else { weeklyTokenBudget = tokens }
+        dropFit(window)
+    }
+
+    /// The US$ counterpart of `setBudgetByHand(_:tokens:)`.
+    public func setBudgetByHand(_ window: GaugeWindow, cost: Double) {
+        guard cost != (window == .block ? costBudget : weeklyCostBudget) else { return }
+        if window == .block { costBudget = cost } else { weeklyCostBudget = cost }
+        dropFit(window)
+    }
+
+    private func dropFit(_ window: GaugeWindow) {
+        if window == .block {
+            lastCalibratedAt = nil
+            blockFitPercent = nil
+        } else {
+            weeklyCalibratedAt = nil
+            weeklyFitPercent = nil
+        }
+    }
+
     // MARK: - Calibration to Claude's /usage
 
     /// Fit the 5h and/or weekly budgets so the gauges read the percentages Claude's
@@ -1069,13 +1173,13 @@ public final class MetricsStore {
     @discardableResult
     public func calibrateLimits(sessionPct: Double, weeklyPct: Double,
                                 unit: BudgetUnit, now: Date = Date()) -> Bool {
-        var did = false
+        var wroteBlock = false, wroteWeekly = false
         if sessionPct > 0 {
             let v = blockValue(unit: unit)
             if v > 0 {
                 let budget = v / (sessionPct / 100)
                 if unit == .tokens { tokenBudget = Int(budget) } else { costBudget = budget }
-                did = true
+                wroteBlock = true
             }
         }
         if weeklyPct > 0 {
@@ -1083,13 +1187,19 @@ public final class MetricsStore {
             if v > 0 {
                 let budget = v / (weeklyPct / 100)
                 if unit == .tokens { weeklyTokenBudget = Int(budget) } else { weeklyCostBudget = budget }
-                did = true
+                wroteWeekly = true
             }
         }
+        let did = wroteBlock || wroteWeekly
         if did {
             autoBudgetFromPlan = false        // calibrated budgets override the plan estimate
             lastCalibratedAt = now            // the sheet fits both gauges in one go, so both
             weeklyCalibratedAt = now          // stamps move together here
+            // …but each vouches only for what this fit wrote: the unit on screen, and nothing for a
+            // gauge left blank or with no usage. The other unit's field is whatever it held — a
+            // typed budget, or an older fit this new stamp would misdate.
+            blockFitUnits = wroteBlock ? [unit] : []
+            weeklyFitUnits = wroteWeekly ? [unit] : []
             // An explicit user action always wins, but record what it was fitted at so the
             // automatic path can judge later samples against it like any other fit.
             if sessionPct > 0 { blockFitPercent = sessionPct }
@@ -1174,7 +1284,7 @@ public final class MetricsStore {
                 // going to store instead of truncating toward the previous one.
                 let rounded = Date(timeIntervalSinceReferenceDate:
                     (sevenEnd.timeIntervalSinceReferenceDate / 60).rounded() * 60)
-                let c = Calendar.current.dateComponents([.weekday, .hour, .minute], from: rounded)
+                let c = calendar.dateComponents([.weekday, .hour, .minute], from: rounded)
                 if let wd = c.weekday, let h = c.hour, let m = c.minute {
                     weeklyResetWeekday = wd
                     weeklyResetHour = h
@@ -1207,46 +1317,52 @@ public final class MetricsStore {
         // was 2.3M.
         if let five, let end = five.resetsAt,
            shouldAcceptFit(newPercent: five.utilization, storedPercent: blockFitPercent,
-                           storedAt: lastCalibratedAt, sameWindow: !blockCalibrationIsStale(now: now),
+                           storedAt: lastCalibratedAt, sameWindow: !blockReadingPredatesWindow(now: now),
                            now: now) {
             let v = gaugeValues(from: end.addingTimeInterval(-FiveHourBlockEngine.blockDuration),
                                 to: now, entries: entries)
-            var did = false
+            var wrote: Set<BudgetUnit> = []
             if v.weighted > 0 {
                 let fit = v.weighted / five.fraction
                 moved = drifted(Double(tokenBudget), fit) || moved
                 tokenBudget = Int(fit)
-                did = true
+                wrote.insert(.tokens)
             }
             if v.cost > 0 {
                 let fit = v.cost / five.fraction
                 moved = drifted(costBudget, fit) || moved
                 costBudget = fit
-                did = true
+                wrote.insert(.usd)
             }
-            if did { lastCalibratedAt = now; blockFitPercent = five.utilization; fitted = true }
+            if !wrote.isEmpty {
+                lastCalibratedAt = now; blockFitPercent = five.utilization; blockFitUnits = wrote
+                fitted = true
+            }
         }
 
         if let seven, let end = seven.resetsAt,
            shouldAcceptFit(newPercent: seven.utilization, storedPercent: weeklyFitPercent,
-                           storedAt: weeklyCalibratedAt, sameWindow: !weeklyCalibrationIsStale(now: now),
+                           storedAt: weeklyCalibratedAt, sameWindow: !weeklyReadingPredatesWindow(now: now),
                            now: now) {
             let v = gaugeValues(from: end.addingTimeInterval(-WeeklyWindowEngine.weekDuration),
                                 to: now, entries: entries)
-            var did = false
+            var wrote: Set<BudgetUnit> = []
             if v.weighted > 0 {
                 let fit = v.weighted / seven.fraction
                 moved = drifted(Double(weeklyTokenBudget), fit) || moved
                 weeklyTokenBudget = Int(fit)
-                did = true
+                wrote.insert(.tokens)
             }
             if v.cost > 0 {
                 let fit = v.cost / seven.fraction
                 moved = drifted(weeklyCostBudget, fit) || moved
                 weeklyCostBudget = fit
-                did = true
+                wrote.insert(.usd)
             }
-            if did { weeklyCalibratedAt = now; weeklyFitPercent = seven.utilization; fitted = true }
+            if !wrote.isEmpty {
+                weeklyCalibratedAt = now; weeklyFitPercent = seven.utilization; weeklyFitUnits = wrote
+                fitted = true
+            }
         }
         guard fitted else { return false }
 
@@ -1311,8 +1427,12 @@ public final class MetricsStore {
         return newPercent >= max(Self.autoCalibrationMinPercent, storedPercent * decay)
     }
 
+    /// Every stamp held in memory has a key on disk. Not the 5h key alone: a cleared stamp is now
+    /// removed rather than written as `0`, so after a weekly-only fit that key stays absent, and
+    /// reading "absent" as "never persisted" would rewrite `UserDefaults` on every 30s tick.
     private var calibrationWasPersisted: Bool {
-        defaults.object(forKey: Key.lastCalibratedAt) != nil
+        (lastCalibratedAt == nil || defaults.object(forKey: Key.lastCalibratedAt) != nil)
+            && (weeklyCalibratedAt == nil || defaults.object(forKey: Key.weeklyCalibratedAt) != nil)
     }
 
     /// Optional settings are stored by presence, never by a sentinel — see `billingCycleDayOverride`.
@@ -1331,24 +1451,52 @@ public final class MetricsStore {
         defaults.set(costBudget, forKey: Key.costBudget)
         defaults.set(weeklyTokenBudget, forKey: Key.weeklyTokenBudget)
         defaults.set(weeklyCostBudget, forKey: Key.weeklyCostBudget)
-        defaults.set(lastCalibratedAt?.timeIntervalSince1970 ?? 0, forKey: Key.lastCalibratedAt)
-        if let t = weeklyCalibratedAt {
-            defaults.set(t.timeIntervalSince1970, forKey: Key.weeklyCalibratedAt)
-        } else {
-            defaults.removeObject(forKey: Key.weeklyCalibratedAt)
-        }
+        persistFits()
+    }
+
+    /// Every fit field, for both persisters, so neither can drift from the other. All by presence:
+    /// a cleared stamp is removed, never written as `0` — that came back on the next launch as a
+    /// 1970 fit and Settings read "Last calibrated 20786d ago" after a hand edit. A gauge's units
+    /// go with its stamp.
+    private func persistFits() {
+        persistOptional(lastCalibratedAt?.timeIntervalSince1970, forKey: Key.lastCalibratedAt)
+        persistOptional(weeklyCalibratedAt?.timeIntervalSince1970, forKey: Key.weeklyCalibratedAt)
         persistOptional(blockFitPercent, forKey: Key.blockFitPercent)
         persistOptional(weeklyFitPercent, forKey: Key.weeklyFitPercent)
+        persistUnits(lastCalibratedAt == nil ? nil : blockFitUnits, forKey: Key.blockFitUnits)
+        persistUnits(weeklyCalibratedAt == nil ? nil : weeklyFitUnits, forKey: Key.weeklyFitUnits)
         defaults.set(calibrationWasAutomatic, forKey: Key.calibrationWasAutomatic)
     }
 
-    /// True when the 5h fit predates the current block — a reset has occurred since it was taken.
-    /// Also true when never calibrated.
+    private func persistUnits(_ units: Set<BudgetUnit>?, forKey key: String) {
+        if let units {
+            defaults.set(units.map { $0.rawValue }.sorted(), forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    /// The units a saved stamp vouches for; nil leaves the default. Prefs from before they were
+    /// recorded get only what the old writers prove: a statusline fit wrote every unit with usage to
+    /// divide (any priced model gives both), but the Calibrate sheet wrote only the unit on screen,
+    /// which the prefs don't keep — so a sheet fit vouches for neither. Only a label can move: an
+    /// unvouched stamp still divides by the same stored field (see `estimateSource`).
+    private func loadFitUnits(_ key: String, stamped: Bool) -> Set<BudgetUnit>? {
+        if let raw = defaults.stringArray(forKey: key) {
+            return Set(raw.compactMap { BudgetUnit(rawValue: $0) })
+        }
+        guard stamped else { return nil }
+        return calibrationWasAutomatic ? Set(BudgetUnit.allCases) : []
+    }
+
+    /// True when the stored 5h percentage predates the current block — a reset has occurred since
+    /// it was taken — or there is no stamp at all.
     ///
     /// This no longer invalidates the budget (see `blockBudget`): a cap doesn't reset when the
     /// window does. It survives as the "is this reading from the same window as the stored fit?"
-    /// test `shouldAcceptFit` needs, since percentages only climb within a window.
-    public func blockCalibrationIsStale(now: Date = Date()) -> Bool {
+    /// test `shouldAcceptFit` needs, since percentages only climb within a window. Not the
+    /// user-facing staleness: that needs a fit to exist (see `blockCalibrationIsStale`).
+    private func blockReadingPredatesWindow(now: Date) -> Bool {
         guard let cal = lastCalibratedAt else { return true }
         if let blockStart = activeBlock?.start, cal < blockStart { return true }
         return false
@@ -1356,12 +1504,24 @@ public final class MetricsStore {
 
     /// The same for the weekly window, judged **only** against the weekly reset — a 5h rollover
     /// says nothing about whether a weekly percentage is still current.
-    public func weeklyCalibrationIsStale(now: Date = Date()) -> Bool {
+    private func weeklyReadingPredatesWindow(now: Date) -> Bool {
         guard let cal = weeklyCalibratedAt else { return true }
         return cal < WeeklyWindowEngine.window(anchor: weeklyAnchor, now: now).start
     }
 
-    /// Either side's reading predates its window. Nothing depends on this any more except wording.
+    /// "A limit reset since you calibrated": the 5h gauge reads `fitted` (an untouched fit, in the
+    /// unit shown) and its block has reset since. No fit, nothing to call stale — a budget the user
+    /// just typed got this copy when a cleared stamp counted as stale.
+    public func blockCalibrationIsStale(now: Date = Date()) -> Bool {
+        estimateSource(.block, unit: budgetUnit, now: now) == .fitted && blockReadingPredatesWindow(now: now)
+    }
+
+    /// The same for the weekly gauge.
+    public func weeklyCalibrationIsStale(now: Date = Date()) -> Bool {
+        estimateSource(.weekly, unit: budgetUnit, now: now) == .fitted && weeklyReadingPredatesWindow(now: now)
+    }
+
+    /// Either gauge holds a fit whose window has reset since. Nothing depends on this except wording.
     public func calibrationIsStale(now: Date = Date()) -> Bool {
         blockCalibrationIsStale(now: now) || weeklyCalibrationIsStale(now: now)
     }
@@ -1389,24 +1549,28 @@ public final class MetricsStore {
     /// worth ten of one back-solved at 10%.
     public func budgetBasisDescription(for window: GaugeWindow) -> String {
         let stamp = window == .block ? lastCalibratedAt : weeklyCalibratedAt
-        let expired = window == .block ? blockFitIsExpired() : weeklyFitIsExpired()
         let percent = window == .block ? blockFitPercent : weeklyFitPercent
-        if let stamp, !expired {
+        let source = estimateSource(window, unit: budgetUnit)
+        // `.fitted` already means `holdsUntouchedFit` in the unit shown — in Auto or Custom alike. A
+        // number the user typed, or a field no fit wrote, is `.custom` and never reads as calibrated.
+        if source == .fitted, let stamp {
             let age = Format.relativeAge(from: stamp)
             let at = percent.map { " at \(Int($0.rounded()))%" } ?? ""
             return calibrationWasAutomatic ? "Claude's live usage — synced \(age)\(at)"
                                            : "Claude's /usage — calibrated \(age)\(at)"
         }
-        if autoPeakBudget {
-            // Mirror `blockBudget`'s own fallback order — anchor, then plan. Reporting the custom
-            // budget here would name a number the gauge isn't using.
-            guard peakBlockWork > 0 || peakWeekWork > 0 else { return "a tier-scaled plan estimate" }
-            // Deliberately not "your ceiling ≈ Anthropic's cap". Measured on real data this ran
-            // ~3× above the real 5h limit, because a reconstructed window can straddle one of
-            // Claude's resets and hold more than one limit's worth.
-            return "a rough upper bound from your own history — it runs high, and is not Anthropic's cap"
+        switch source {
+        // Deliberately not "your ceiling ≈ Anthropic's cap". Measured on real data this ran
+        // ~3× above the real 5h limit, because a reconstructed window can straddle one of
+        // Claude's resets and hold more than one limit's worth.
+        case .anchor: return "a rough upper bound from your own history — it runs high, and is not Anthropic's cap"
+        case .plan: return "a tier-scaled plan estimate"
+        // "Custom" in copy means typed. Under Auto a typed edit drops the stamp and falls to anchor
+        // or plan, so `.custom` there is only a stamp no fit vouches for in the unit shown (a legacy
+        // sheet fit, a blank %, the other unit): name neither a fit nor a typed number.
+        case .fitted, .custom, .server:
+            return autoPeakBudget ? "a stored budget" : "your custom budget"
         }
-        return autoBudgetFromPlan ? "a tier-scaled plan estimate" : "your custom budget"
     }
 
     /// The 5h gauge's basis — kept for callers that predate the split.
@@ -1492,23 +1656,31 @@ public final class MetricsStore {
     }
     private var serverFresh: Bool { serverFresh(now: Date()) }
 
+    /// Claude's real reading for a gauge, when the cache is fresh and that window hasn't reset — the
+    /// one test for "this is Claude's %", shared by the fraction, the reset date and the source.
+    public func serverLimit(_ window: GaugeWindow, now: Date = Date()) -> ServerLimit? {
+        guard serverFresh(now: now),
+              let s = window == .block ? serverUsage?.fiveHour : serverUsage?.sevenDay,
+              s.isUsable(now: now) else { return nil }
+        return s
+    }
+
     /// True when Claude's real 5h utilization is available, fresh, and its window hasn't reset.
-    public var serverDriven5h: Bool { serverFresh && serverUsage?.fiveHour?.isUsable() == true }
+    public var serverDriven5h: Bool { serverLimit(.block) != nil }
     /// True when Claude's real 7-day utilization is available, fresh, and its window hasn't reset.
-    public var serverDriven7d: Bool { serverFresh && serverUsage?.sevenDay?.isUsable() == true }
+    public var serverDriven7d: Bool { serverLimit(.weekly) != nil }
 
     /// Relative age of the statusline cache ("2m ago"), or nil if no cache was read.
     public var serverDataAge: String? { serverUsage.map { Format.relativeAge(from: $0.asOf) } }
 
     /// 5h reset moment — Claude's real reset when server-driven, else the local block end.
-    public var blockResetDate: Date? {
-        if serverDriven5h, let r = serverUsage?.fiveHour?.resetsAt { return r }
-        return activeBlock?.endsAt
-    }
+    public var blockResetDate: Date? { resetDate(.block) }
     /// Weekly reset moment — Claude's real reset when server-driven, else the local window end.
-    public var weeklyResetDate: Date? {
-        if serverDriven7d, let r = serverUsage?.sevenDay?.resetsAt { return r }
-        return weekReset
+    public var weeklyResetDate: Date? { resetDate(.weekly) }
+
+    public func resetDate(_ window: GaugeWindow, now: Date = Date()) -> Date? {
+        if let r = serverLimit(window, now: now)?.resetsAt { return r }
+        return window == .block ? activeBlock?.endsAt : weekReset
     }
 
     // MARK: - Mascot mood
@@ -1522,9 +1694,11 @@ public final class MetricsStore {
     /// signal — `groundCondition`, the terrain under the pet's feet — so each carries exactly one
     /// number. Don't fold weekly back in here; that would make the ground redundant and the face
     /// ambiguous again.
-    public var mascotEmotion: MascotEmotion {
-        guard activeBlock != nil || serverDriven5h else { return .sleeping }
-        switch blockFraction(unit: budgetUnit) {
+    public var mascotEmotion: MascotEmotion { mascotEmotion(now: Date()) }
+
+    public func mascotEmotion(now: Date) -> MascotEmotion {
+        guard activeBlock != nil || serverLimit(.block, now: now) != nil else { return .sleeping }
+        switch gaugeFraction(.block, unit: budgetUnit, now: now) {
         case ..<0.05: return .celebrating   // fresh window, lots of room
         case ..<0.25: return .happy
         case ..<0.50: return .content
@@ -1544,8 +1718,9 @@ public final class MetricsStore {
 
     /// The ground under the pet: the **weekly** limit. Unlike the mood there is no idle state — a
     /// week keeps running whether or not a session is active, so the terrain always says something.
-    public var groundCondition: GroundCondition {
-        .from(weeklyFraction: weeklyFraction(unit: budgetUnit))
+    public var groundCondition: GroundCondition { groundCondition(now: Date()) }
+    public func groundCondition(now: Date) -> GroundCondition {
+        .from(weeklyFraction: gaugeFraction(.weekly, unit: budgetUnit, now: now))
     }
 
     /// What the mascot block is actually saying, in words — the hover text for the whole scene.

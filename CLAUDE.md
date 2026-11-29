@@ -82,8 +82,11 @@ From `CONTRIBUTING.md` — these are why the app is trustworthy, not style prefe
    and Codex's own rollouts in `~/.codex/sessions` (`CodexRolloutReader`). Never reads the OAuth token, never makes a network
    request. A feature needing data that isn't already local is out of scope. The one non-file read
    is the Mac's temperature sensors (`DeviceMonitor`, private IOKit API via `dlsym`) — on-device,
-   and it degrades to `ProcessInfo.thermalState` if the symbols go away. `.claude/hooks/no-network.sh`
-   flags any networking API written into `Sources/` (PostToolUse); extend its pattern, don't silence it.
+   and it degrades to `ProcessInfo.thermalState` if the symbols go away. Outside the `CLAUDEPET_*`
+   verification hooks ClaudePet writes exactly one file, `~/.claude/claudepet/live.json`
+   (`LiveSnapshotWriter`, contract in `docs/live-json.md`), and nothing else.
+   `.claude/hooks/no-network.sh` flags any networking API written into `Sources/` (PostToolUse);
+   extend its pattern, don't silence it.
 2. **Original art only.** The mascot is code-drawn in `MascotArt.swift` / `PixelMatrixRenderer.swift`
    as an homage to Clawd. Don't bundle third-party art.
 

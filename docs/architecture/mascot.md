@@ -7,8 +7,8 @@ Moved verbatim from CLAUDE.md's Architecture section; CLAUDE.md links here.
 **The mascot block carries two numbers, on three layers.** The pet and its sky are the **5h session**;
 the ground under its feet is the **week**:
 
-- `MetricsStore.mascotEmotion` reads `blockFraction` **alone**, and `WeatherCondition.from(emotion)`
-  derives the sky from it — so face and weather can never disagree, and the whole scene means one
+- `MetricsStore.mascotEmotion` reads the 5h gauge's fraction (`gaugeFraction(.block, …)`) **alone**,
+  and `WeatherCondition.from(emotion)` derives the sky from it — so face and weather can never disagree, and the whole scene means one
   thing. It used to read `max(5h, weekly)`, which meant a stormy pet could be caused by either limit
   with no way to tell which. Don't fold weekly back in; that makes the ground redundant and the face
   ambiguous again (`MascotEmotionTests` pins both directions).

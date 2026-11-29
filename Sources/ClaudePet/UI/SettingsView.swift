@@ -59,11 +59,11 @@ struct SettingsView: View {
                     caption("Anthropic doesn't publish exact caps — these are tier-scaled estimates.")
                 case .custom:
                     if metrics.budgetUnit == .tokens {
-                        numberRow("Session budget", value: $metrics.tokenBudget, focus: .sessionBudget)
-                        numberRow("Weekly budget", value: $metrics.weeklyTokenBudget, focus: .weeklyBudget)
+                        numberRow("Session budget", value: typedTokens(.block), focus: .sessionBudget)
+                        numberRow("Weekly budget", value: typedTokens(.weekly), focus: .weeklyBudget)
                     } else {
-                        decimalRow("Session budget ($)", value: $metrics.costBudget, focus: .sessionBudget)
-                        decimalRow("Weekly budget ($)", value: $metrics.weeklyCostBudget, focus: .weeklyBudget)
+                        decimalRow("Session budget ($)", value: typedCost(.block), focus: .sessionBudget)
+                        decimalRow("Weekly budget ($)", value: typedCost(.weekly), focus: .weeklyBudget)
                     }
                 }
             } header: { Text("5-hour & weekly budget") }
@@ -309,6 +309,20 @@ struct SettingsView: View {
     private var budgetSourceBinding: Binding<MetricsStore.BudgetSource> {
         Binding(get: { metricsEnv.budgetSource },
                 set: { metricsEnv.budgetSource = $0; persist() })
+    }
+
+    /// A custom budget field writes through `setBudgetByHand`, which drops that gauge's fit stamp so
+    /// a typed number is never labelled "calibrated". Not in the rows' `onChange`: that also fires
+    /// when Calibrate writes a fresh fit into the same field, and would wipe it. The rows'
+    /// `onChange` still does the persisting.
+    private func typedTokens(_ window: MetricsStore.GaugeWindow) -> Binding<Int> {
+        Binding(get: { window == .block ? metricsEnv.tokenBudget : metricsEnv.weeklyTokenBudget },
+                set: { metricsEnv.setBudgetByHand(window, tokens: $0) })
+    }
+
+    private func typedCost(_ window: MetricsStore.GaugeWindow) -> Binding<Double> {
+        Binding(get: { window == .block ? metricsEnv.costBudget : metricsEnv.weeklyCostBudget },
+                set: { metricsEnv.setBudgetByHand(window, cost: $0) })
     }
 
     // MARK: - Actions

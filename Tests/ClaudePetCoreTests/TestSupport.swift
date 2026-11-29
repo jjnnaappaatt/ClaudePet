@@ -18,6 +18,15 @@ enum TestSupport {
     /// And for Codex, which is read from the real `~/.codex/sessions` and `/tmp/claude` by default.
     static let noCodexCache = "/nonexistent/claudepet-tests/codex-usage-cache.tsv"
 
+    /// A Gregorian calendar on UTC, for a store whose boundaries must not move with the time zone of
+    /// the machine running the suite (`MetricsStore.calendar`).
+    static let utc: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        c.locale = Locale(identifier: "en_US_POSIX")
+        return c
+    }()
+
     /// Store wired away from every real cache. Use this instead of `MetricsStore(defaults:)`.
     @MainActor
     static func store(defaults: UserDefaults) -> MetricsStore {

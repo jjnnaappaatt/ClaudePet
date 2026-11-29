@@ -4,23 +4,55 @@ Moved verbatim from CLAUDE.md's Architecture section; CLAUDE.md links here.
 
 ### The gauge value chain (spread across several files — read this before touching a gauge)
 
-`blockFraction` / `weeklyFraction` resolve in order:
+`gaugeFraction(_:unit:now:)` (wrapped by `blockFraction` / `weeklyFraction`) resolves in order, and
+`gaugeSource` names the step it landed on (`GaugeSource`: `server`, `fitted`, `anchor`, `plan`,
+`custom`, published in live.json):
 
-1. **Server-driven** — `serverUsage` from the statusline cache, if fresh (`serverDataMaxAge` = 30 min)
-   and its window hasn't already reset (`ServerLimit.isUsable`). This is Claude's real %, and drives
+1. **Server-driven** — `serverLimit(_:now:)`: `serverUsage` from the statusline cache, if fresh
+   (`serverDataMaxAge` = 30 min) and its window hasn't already reset (`ServerLimit.isUsable`). This is Claude's real %, and drives
    the `live` badge plus the real reset date.
 2. Otherwise `value / budget`, where `budget` comes from `blockBudget` / `weeklyBudget`:
    unexpired fitted budget → `PeakEstimator` anchor over your completed windows ×
-   `(1 + peakHeadroom)` → plan estimate → custom. `budgetSource` (`.auto`/`.plan`/`.custom`) is a
-   UI facade over the `autoPeakBudget` / `autoBudgetFromPlan` flags.
-   `budgetBasisDescription(for:)` must stay honest about which one is active, **per gauge** — there
-   are two very different denominators behind "Auto" and the two gauges are often on different ones.
+   `(1 + peakHeadroom)` → plan estimate → custom. `estimateSource(_:unit:now:)` picks that step once;
+   the budget functions and `budgetBasisDescription(for:)` both switch on it, so the sentence can't
+   name a different denominator from the one the gauge divides by — keep it that way, **per gauge**:
+   there are two very different denominators behind "Auto" and the two gauges are often on different
+   ones. `budgetSource` (`.auto`/`.plan`/`.custom`, no relation) is a UI facade over the
+   `autoPeakBudget` / `autoBudgetFromPlan` flags.
+
+**`fitted` means an untouched fit in the unit shown; anything unproven is `custom`.** A fit and a
+typed budget share the same stored fields (`tokenBudget` and friends), so one predicate,
+`holdsUntouchedFit(_:unit:now:)`, decides `fitted`: an unexpired `lastCalibratedAt` /
+`weeklyCalibratedAt` **and** that stamp's fit having written the unit's field
+(`blockFitUnits` / `weeklyFitUnits`). `estimateSource` reads it, and through it the basis sentence,
+the stale-calibration copy and live.json; don't test a stamp anywhere else. It holds under Auto and
+Custom alike (Plan divides by the plan's figures, so it stays `plan`).
+- Typing over a gauge's budget in Settings goes through `setBudgetByHand`, which drops that gauge's
+  stamp and fit % only (rule (a)). Keep the clear at that boundary: both fit writers assign the
+  fields *before* stamping them, and `loadConfig` / `init` assign them too, so a `didSet` would fire
+  on every one.
+- A fit stamps only the units it wrote. The Calibrate sheet writes the unit on screen, and nothing for
+  a gauge whose % was left blank, though it still stamps both gauges; a statusline fit writes every
+  unit with usage to divide. A $ budget typed by hand, then a Tokens calibrate, stays `custom` in $.
+- Under Auto an unexpired stamp the shown unit isn't covered by still divides by the stored field,
+  as before the units were recorded, and reads `custom`. Only the label moves, never a figure. Its
+  basis sentence is "a stored budget", not "your custom budget": under Auto a typed edit drops the
+  stamp and falls to anchor or plan, so this `custom` is never typed, and "custom" in copy means typed.
+- Prefs from before the units were recorded: an automatic fit loads as both units, a sheet fit as
+  neither (the prefs don't say which unit was on screen). The weekly stamp's copy-from-5h migration
+  runs only for pre-v0.5.0 prefs (no `calibrationWasAutomatic` key); after that a missing weekly
+  stamp is deliberate. A stored 5h stamp of `0` (the old sentinel) loads as absent.
+- Both persisters write the fit fields through `persistFits`, by presence: a nil stamp is removed,
+  never written as `0`, which came back as a 1970 fit ("Last calibrated 20786d ago").
 
 **A fitted budget expires by age (`calibrationExpiry`, 14 days), never by window reset.** A reset
 expires the *percentage*; the limit belongs to the plan. Tying the budget to the window discarded a
 good fit 4–5× a day and showed the local anchor instead — 6.2M against a real ~1.9M.
-`blockCalibrationIsStale` / `weeklyCalibrationIsStale` survive only as the "same window?" test that
-`shouldAcceptFit` needs; don't wire them back into the budget.
+The private `blockReadingPredatesWindow` / `weeklyReadingPredatesWindow` survive only as the "same
+window?" test that `shouldAcceptFit` needs (true with no stamp); don't wire them back into the
+budget. The public `blockCalibrationIsStale` / `weeklyCalibrationIsStale` are each gauge's tooltip
+"a limit reset since you calibrated" (the combined `calibrationIsStale` is for neither tooltip): true
+only while that gauge reads `fitted` and its window has reset since. No fit is never stale.
 
 **Newer is not better.** `budget = used ÷ %` has error ∝ 1/%, so a window that just reset (10–12%)
 gives a far worse fit than one near its limit — the same cap read anywhere from 1.87M to 3.16M
@@ -49,7 +81,7 @@ the same fields the Calibrate sheet does so step 1 of the list above picks them 
 also phase-aligns our own windows to `resetsAt`, which is what keeps step 2's numerator honest.
 
 **The two gauges are independent everywhere in this path.** They reset on different clocks, so they
-carry separate stamps (`lastCalibratedAt` / `weeklyCalibratedAt`), separate staleness
+carry separate stamps (`lastCalibratedAt` / `weeklyCalibratedAt`), separate units, separate staleness
 (`blockCalibrationIsStale` / `weeklyCalibrationIsStale`), separate noise-floor checks, and separate
 `budgetBasisDescription(for:)` strings. Coupling them meant every 5h rollover — several a day —
 expired a perfectly good weekly fit (22M → 57M). Don't re-merge them, and don't let one side's

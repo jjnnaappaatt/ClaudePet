@@ -11,7 +11,6 @@ import ClaudePetCore
 /// in the shipped widget.
 struct MascotPreviewSheet: View {
     private let renderer = PixelMatrixRenderer()
-    private let engine = WeatherEngine()
 
     private var idle: [(String, [[UInt8]])] {
         [("sit", MascotArt.sit), ("blink", MascotArt.blink),
@@ -24,7 +23,7 @@ struct MascotPreviewSheet: View {
             row("moods — the 5h session",
                 MascotEmotion.allCases.map { ($0.rawValue, MascotArt.face($0)) })
             row("skies — derived from the mood, so they follow the session too",
-                WeatherCondition.allCases.map { ($0.rawValue, engine.staticFrame(for: $0)) })
+                WeatherCondition.allCases.map { ($0.rawValue, WeatherEngine.staticFrame(for: $0)) })
             row("ground — the weekly limit (pet drawn over it, to check for overlap)",
                 GroundCondition.allCases.map { ($0.rawValue, $0) })
             row("idle frames", idle)

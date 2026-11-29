@@ -5,7 +5,22 @@ All notable changes to ClaudePet are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **ClaudePet publishes a live snapshot for Claude Desktop.** The running app writes
+  `~/.claude/claudepet/live.json` (both gauges with their source, today, cost, Codex and the mascot
+  scene) for the jjstack `claudepet` pane to draw. It is the one file ClaudePet writes: atomically,
+  only when something changed or every 5 minutes for liveness, and never from `swift test` or a
+  `CLAUDEPET_*` render. Contract: `docs/live-json.md`.
+
 ### Fixed
+- **A budget you type no longer reads as calibrated.** Editing a Custom session or weekly budget
+  drops that gauge's calibration, so Settings calls it "your custom budget" and live.json reports
+  `custom`; an untouched fit reports `fitted` under Custom as well as Auto, and only in the unit it
+  was fitted in (a $ budget stays custom after a Tokens calibrate). Under Auto, a stored budget that
+  can't be shown to be a fit in the unit on screen reads "a stored budget", since nothing was typed.
+  A gauge with no fit is no longer called stale calibration, each gauge's tooltip warns only about
+  its own reset, and "Last calibrated" no longer reads "20786d ago" after a relaunch. The gauges'
+  figures don't change.
 - **The weekly gauge's caption no longer truncates.** Beside a long reset countdown it read
   "8.8M work used this…"; it now drops words instead ("8.8M work this week", then "8.8M work").
 - **The dashboard's /stats panel is live and matches `/stats` exactly.** Claude Code writes
@@ -18,6 +33,8 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   "open /stats" — that's the one step only Claude Code can take.
 
 ### Changed
+- The paused and Reduce Motion clear sky always shows the sun's rays. It used to freeze on whichever
+  half of the twinkle the animation had reached, so a paused clear sky sometimes had none.
 - **Memory: cold-start peak 450–488 MB → 206 MB, settled 170–202 MB → 116–152 MB.** Each 1 MB
   chunk of a transcript was being kept alive until the whole file was read, so the peak was the size
   of your largest transcript (215 MB here). The scanner's per-file cache also stops keeping Claude

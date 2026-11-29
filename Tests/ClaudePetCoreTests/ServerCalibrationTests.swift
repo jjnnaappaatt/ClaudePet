@@ -374,7 +374,7 @@ import Foundation
         #expect(s.blockBudget(unit: .tokens) == 2000)          // 1000 / 0.50
         #expect(s.lastCalibratedAt != nil)
         #expect(s.weeklyCalibratedAt == nil)                   // 5% is noise — left uncalibrated
-        #expect(s.weeklyCalibrationIsStale())
+        #expect(s.weeklyCalibrationIsStale() == false)         // …so there is no fit to call stale
         #expect(s.weeklyBudget(unit: .tokens) != 20_000)       // not 1000 / 0.05
     }
 
@@ -390,7 +390,7 @@ import Foundation
         #expect(s.weeklyBudget(unit: .tokens) == 4000)         // 1000 / 0.25
         #expect(s.weeklyCalibratedAt != nil)
         #expect(s.lastCalibratedAt == nil)                     // the 5h side stayed out of it
-        #expect(s.blockCalibrationIsStale())
+        #expect(s.blockCalibrationIsStale() == false)          // …so there is no fit to call stale
     }
 
     /// A 5h reset happens several times a day; it says nothing about the weekly percentage. With
