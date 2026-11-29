@@ -5,6 +5,13 @@ All notable changes to ClaudePet are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **ClaudePet publishes a live snapshot for Claude Desktop.** The running app writes
+  `~/.claude/claudepet/live.json` (both gauges with their source, today, cost, Codex and the mascot
+  scene) for the jjstack `claudepet` pane to draw. It is the one file ClaudePet writes: atomically,
+  only when something changed or every 5 minutes for liveness, and never from `swift test` or a
+  `CLAUDEPET_*` render. Contract: `docs/live-json.md`.
+
 ### Fixed
 - **The weekly gauge's caption no longer truncates.** Beside a long reset countdown it read
   "8.8M work used this…"; it now drops words instead ("8.8M work this week", then "8.8M work").

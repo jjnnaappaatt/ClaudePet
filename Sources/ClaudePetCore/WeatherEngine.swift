@@ -11,8 +11,8 @@ import Foundation
 /// which drives the cadence — the same rationale as `MascotEngine`.
 @MainActor
 public final class WeatherEngine {
-    public static let cols = 16              // matches the mascot's width so pixels line up
-    public static let rows = 22              // taller than the pet → clear sky overhead
+    public nonisolated static let cols = 16              // matches the mascot's width so pixels line up
+    public nonisolated static let rows = 22              // taller than the pet → clear sky overhead
     private static let skyRows = 6           // rows of open sky above the bottom-aligned pet
 
     /// Palette indices the renderer maps to colors (see `Pal`). Mascot owns 1–8; weather owns 7,9–13.
@@ -98,10 +98,12 @@ public final class WeatherEngine {
     /// Drop accumulated time on resume so particles pick up smoothly (mirrors `MascotEngine.resetClock`).
     public func resetClock() { lastTick = nil }
 
-    /// A single still frame representing `condition`, for Reduce Motion / paused rendering — no
-    /// live particle motion, deterministic layout.
-    public func staticFrame(for c: WeatherCondition) -> [[UInt8]] {
-        var g = Self.blank()
+    /// A single still frame representing `condition`, for Reduce Motion / paused rendering and the
+    /// live snapshot's sky — no live particle motion, deterministic layout. Static and pure, so it
+    /// needs no engine (or main actor) and two calls for one condition always agree; `clearSky`'s
+    /// rays are drawn lit rather than following an engine's twinkle phase.
+    public nonisolated static func staticFrame(for c: WeatherCondition) -> [[UInt8]] {
+        var g = blank()
         switch c {
         case .clearSky:
             drawSun(into: &g, rays: true)
@@ -196,16 +198,16 @@ public final class WeatherEngine {
         var g = Self.blank()
         // Back-to-front: sun, clouds, rain, bolt, confetti (confetti on top).
         if condition == .clearSky || condition == .sunny || condition == .partlyCloudy {
-            drawSun(into: &g, rays: condition == .clearSky)
+            Self.drawSun(into: &g, rays: condition == .clearSky && Int(sunPhase * 1.5) % 2 == 0)
         }
-        for c in clouds { drawCloud(into: &g, cx: c.x, cy: c.y, dark: c.dark, big: c.big) }
+        for c in clouds { Self.drawCloud(into: &g, cx: c.x, cy: c.y, dark: c.dark, big: c.big) }
         for d in rain {
             let r = Int(d.y.rounded(.down)), c = Int(d.x.rounded(.down))
-            plot(&g, r, c, Ink.rain)
-            if d.tall { plot(&g, r - 1, c, Ink.rain) }
+            Self.plot(&g, r, c, Ink.rain)
+            if d.tall { Self.plot(&g, r - 1, c, Ink.rain) }
         }
-        if flashTTL > 0 { drawBolt(into: &g) }
-        for p in confetti { plot(&g, Int(p.y.rounded(.down)), Int(p.x.rounded(.down)), p.color) }
+        if flashTTL > 0 { Self.drawBolt(into: &g) }
+        for p in confetti { Self.plot(&g, Int(p.y.rounded(.down)), Int(p.x.rounded(.down)), p.color) }
         currentFrame = g
     }
 
@@ -264,26 +266,23 @@ public final class WeatherEngine {
 
     // MARK: - Drawing primitives (grid-space)
 
-    private static func blank() -> [[UInt8]] {
+    private nonisolated static func blank() -> [[UInt8]] {
         [[UInt8]](repeating: [UInt8](repeating: 0, count: cols), count: rows)
     }
 
-    private func plot(_ g: inout [[UInt8]], _ r: Int, _ c: Int, _ v: UInt8) {
-        guard r >= 0, r < Self.rows, c >= 0, c < Self.cols else { return }
+    private nonisolated static func plot(_ g: inout [[UInt8]], _ r: Int, _ c: Int, _ v: UInt8) {
+        guard r >= 0, r < rows, c >= 0, c < cols else { return }
         g[r][c] = v
     }
 
-    private func drawSun(into g: inout [[UInt8]], rays: Bool) {
+    /// `rays` is the caller's call: the animated path twinkles them with the sun phase.
+    private nonisolated static func drawSun(into g: inout [[UInt8]], rays: Bool) {
         // Small sun tucked in the top-left of the sky band (well above the pet).
         for (r, c) in [(1, 1), (1, 2), (2, 1), (2, 2)] { plot(&g, r, c, Ink.sun) }
-        if rays {
-            // Gentle twinkle: rays toggle with the sun phase.
-            let on = Int(sunPhase * 1.5) % 2 == 0
-            if on { for (r, c) in [(0, 1), (1, 0), (3, 2), (2, 3)] { plot(&g, r, c, Ink.sun) } }
-        }
+        if rays { for (r, c) in [(0, 1), (1, 0), (3, 2), (2, 3)] { plot(&g, r, c, Ink.sun) } }
     }
 
-    private func drawCloud(into g: inout [[UInt8]], cx: Double, cy: Double, dark: Bool, big: Bool) {
+    private nonisolated static func drawCloud(into g: inout [[UInt8]], cx: Double, cy: Double, dark: Bool, big: Bool) {
         let color = dark ? Ink.cloudDark : Ink.cloudLight
         let r = Int(cy.rounded(.down)), c = Int(cx.rounded(.down))
         // A small puff blob; `big` adds a wider lower row.
@@ -292,7 +291,7 @@ public final class WeatherEngine {
         for (dr, dc) in cells { plot(&g, r + dr, c + dc, color) }
     }
 
-    private func drawBolt(into g: inout [[UInt8]]) {
+    private nonisolated static func drawBolt(into g: inout [[UInt8]]) {
         // A short jagged bolt hanging from a cloud, in a side column clear of the pet's body.
         for (r, c) in [(3, 11), (4, 11), (5, 10), (6, 11), (7, 10), (8, 10)] { plot(&g, r, c, Ink.bolt) }
     }

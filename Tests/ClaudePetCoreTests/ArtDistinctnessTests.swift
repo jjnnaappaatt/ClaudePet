@@ -45,13 +45,11 @@ import Foundation
             }
         }
     }
-    @MainActor
     @Test func everySkyLooksDifferent() {
-        let e = WeatherEngine()
         let all = WeatherCondition.allCases
         for i in 0 ..< all.count {
             for j in (i + 1) ..< all.count {
-                let d = pixelsDiffering(e.staticFrame(for: all[i]), e.staticFrame(for: all[j]))
+                let d = pixelsDiffering(WeatherEngine.staticFrame(for: all[i]), WeatherEngine.staticFrame(for: all[j]))
                 #expect(d >= Self.minPixels,
                         "\(all[i].rawValue) and \(all[j].rawValue) differ by only \(d)px")
             }

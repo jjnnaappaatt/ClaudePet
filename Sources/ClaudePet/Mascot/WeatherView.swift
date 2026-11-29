@@ -27,7 +27,7 @@ struct WeatherView: View {
             Canvas { ctx, sz in
                 engine.setCondition(condition)
                 if isPaused {
-                    renderer.draw(engine.staticFrame(for: condition), in: &ctx, size: sz)   // single still
+                    renderer.draw(WeatherEngine.staticFrame(for: condition), in: &ctx, size: sz)   // single still
                 } else {
                     engine.advance(to: context.date)
                     renderer.draw(engine.currentFrame, in: &ctx, size: sz)

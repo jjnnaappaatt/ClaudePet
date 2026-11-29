@@ -21,10 +21,11 @@ public struct CodexLimit: Sendable, Equatable {
     public let recordedAt: Date
     /// Tokens spent inside this window, or nil when the statusline could not work it out.
     ///
-    /// Codex reports a percentage and never a count, so this is summed from the session rollouts by
-    /// the statusline — not here. It is a **spend** figure and counts every token Codex was billed
-    /// for, re-sent context included, so it is not the same measurement as the Claude row's
-    /// transcript-derived count above it and the two should not be compared.
+    /// Codex reports a percentage and never a count, so this is summed from the session rollouts —
+    /// by `CodexRolloutReader`, or by the statusline for the cache. It is **work** tokens: Codex's
+    /// `input_tokens` is gross, so cached input is subtracted out (`input - cached_input + output`),
+    /// which makes it already cache-excluded and never a thing to route through `TokenBasis`. See
+    /// docs/architecture/token-bases.md.
     ///
     /// `nil`, never 0, when unknown: the cache writes 0 for "could not tell", and a Codex row
     /// claiming zero tokens in a week it was plainly used is worse than one that stays quiet.

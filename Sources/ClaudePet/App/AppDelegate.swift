@@ -190,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Verification-only heartbeat: write metrics to a file on each recompute.
         if let hb = ProcessInfo.processInfo.environment["CLAUDEPET_HEARTBEAT"] {
-            metrics.onRecompute = { [weak metrics] in
+            metrics.onRecompute.append { [weak metrics] in
                 guard let m = metrics else { return }
                 let obj: [String: Any] = [
                     "lastUpdated": m.lastUpdated?.timeIntervalSince1970 ?? 0,
@@ -213,6 +213,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     "allTimeDailyCount": m.allTimeDaily.count,
                     "allTimeDailyFirst": m.allTimeDaily.first?.date.timeIntervalSince1970 ?? 0,
                     "allTimeDailyLast": m.allTimeDaily.last?.date.timeIntervalSince1970 ?? 0,
+                    // Flat while idle proves the live.json writer can't feed back into a scan.
+                    "scansPerformed": m.scansPerformed,
                 ]
                 if let d = try? JSONSerialization.data(withJSONObject: obj) {
                     try? d.write(to: URL(fileURLWithPath: hb))
@@ -227,6 +229,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             metrics.useStatuslineData = false
             metrics.clearCalibrationForTesting()   // else the last synced budgets still win
         }
+
+        // The live snapshot for the Claude Desktop pane. Installed here and nowhere else: every
+        // `CLAUDEPET_*` render path has returned above, and `swift test` never runs this file, so
+        // only the real app can write `~/.claude/claudepet/live.json`.
+        let writer = LiveSnapshotWriter(url: LiveSnapshotWriter.standardURL)
+        let publish = { [weak metrics] in
+            guard let m = metrics else { return }
+            let now = Date()
+            writer.publish(m.liveSnapshot(now: now), now: now)
+        }
+        metrics.onRecompute.append(publish)
+        metrics.onTick.append(publish)              // the 5-minute liveness rewrite while idle
 
         metrics.start()
 

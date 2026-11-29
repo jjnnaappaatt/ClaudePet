@@ -167,14 +167,26 @@ public final class MetricsStore {
     /// Anchor for the fixed weekly-limit grid: the configured reset weekday + time of day,
     /// so the window resets on e.g. Monday 3:00 PM local (the default).
     public var weeklyAnchor: Date {
-        WeeklyWindowEngine.anchor(weekday: weeklyResetWeekday, hour: weeklyResetHour, minute: weeklyResetMinute)
+        WeeklyWindowEngine.anchor(weekday: weeklyResetWeekday, hour: weeklyResetHour,
+                                  minute: weeklyResetMinute, calendar: calendar)
     }
+
+    /// The calendar every day, week and cycle boundary in `recompute()` is cut on. Injectable only so
+    /// a test can pin it: the live snapshot's golden fixture holds reset epochs, and with
+    /// `Calendar.current` those move with the time zone of whichever machine runs the suite.
+    @ObservationIgnored var calendar = Calendar.current
 
     public var lastUpdated: Date?
     public var isLoading = false
 
-    /// Fired after every recompute (used for verification heartbeats; nil in normal use).
-    public var onRecompute: (() -> Void)?
+    /// Fired after every recompute, in order. A list because two observers need it at once — the
+    /// live.json writer and the verification heartbeat — and a single slot let whichever was
+    /// installed second silently replace the first.
+    @ObservationIgnored public var onRecompute: [() -> Void] = []
+    /// Fired on every 30s timer tick, whether or not it recomputed. The live.json writer's liveness
+    /// rewrite hangs off this: an idle store skips its recomputes, so `onRecompute` alone would
+    /// leave the file looking dead after ten quiet minutes.
+    @ObservationIgnored public var onTick: [() -> Void] = []
 
     /// Fired after config is saved (e.g. so the panel can resize to a new widget scale).
     public var onConfigChange: (() -> Void)?
@@ -361,8 +373,8 @@ public final class MetricsStore {
         if hasScannedFromDisk, now.timeIntervalSince(lastFullWalkAt) >= Self.fullWalkInterval {
             requestRefresh(.everything)        // recomputes itself when it lands
         }
-        guard recomputeIsDue(now: now) else { return }
-        recompute(now: now)
+        if recomputeIsDue(now: now) { recompute(now: now) }
+        onTick.forEach { $0() }
     }
 
     func recomputeIsDue(now: Date) -> Bool {
@@ -386,7 +398,7 @@ public final class MetricsStore {
     /// listed here is at most an hour late rather than wrong forever.
     private func computeNextDeadline(now: Date) -> Date {
         var candidates: [Date?] = [
-            Calendar.current.dateInterval(of: .hour, for: now)?.end,
+            calendar.dateInterval(of: .hour, for: now)?.end,
             activeBlock?.endsAt,
             lastEntries.last.map { $0.timestamp.addingTimeInterval(FiveHourBlockEngine.blockDuration) },
             weekReset, cycleReset,
@@ -444,12 +456,13 @@ public final class MetricsStore {
         let entries = includeSubagents ? lastEntries : lastEntries.filter { !$0.isSidechain }
         let cycleBounds: (start: Date, end: Date)
         if let day = billingCycleDayOverride {
-            cycleBounds = AccountInfo.dayOverrideCycleBounds(day: day, now: now)
+            cycleBounds = AccountInfo.dayOverrideCycleBounds(day: day, now: now, calendar: calendar)
         } else {
-            cycleBounds = (account.billingCycleStart(now: now), account.billingCycleEnd(now: now))
+            cycleBounds = (account.billingCycleStart(now: now, calendar: calendar),
+                           account.billingCycleEnd(now: now, calendar: calendar))
         }
         let weekWin = WeeklyWindowEngine.window(anchor: weeklyAnchor, now: now)
-        let agg = Aggregator.compute(entries: entries, pricing: pricing, now: now,
+        let agg = Aggregator.compute(entries: entries, pricing: pricing, now: now, calendar: calendar,
                                      cycleWindow: cycleBounds, weekWindow: weekWin)
         today = agg.today
         week = agg.week                              // now the fixed weekly-reset window total
@@ -505,8 +518,12 @@ public final class MetricsStore {
         nextRecomputeDeadline = computeNextDeadline(now: now)
         sideFileStamp = sideFileStamps()
         detectWeatherEdges()
-        onRecompute?()
+        onRecompute.forEach { $0() }
     }
+
+    /// The next instant `recompute()` must run at even with no new data — the live snapshot's
+    /// `validUntil`.
+    public var nextRecomputeAt: Date { nextRecomputeDeadline }
 
     // MARK: - Config persistence
 
@@ -720,23 +737,56 @@ public final class MetricsStore {
     /// `now` only decides whether a fitted budget has aged out — injectable so tests don't depend
     /// on the wall clock (see `CalibrationTests`).
     public func blockBudget(unit: BudgetUnit, now: Date = Date()) -> Double {
+        budget(.block, from: budgetSource(.block, unit: unit, now: now), unit: unit)
+    }
+
+    /// Which denominator a gauge divides by when Claude's own % isn't usable. The budget functions
+    /// switch on this, so the source the live snapshot reports is the one the gauge actually used —
+    /// never inferred from `budgetBasisDescription`, whose fallback order is close but not the same.
+    public func budgetSource(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> GaugeSource {
         if autoPeakBudget {
             // A fitted cap is the most accurate anchor, and it does NOT expire when the window
             // resets — what resets is the percentage, not Claude's limit, which is a property of
             // the plan. Tying it to the window meant the 5h budget was discarded 4–5× a day and
             // replaced by the local estimate, which measured ~3× high (6.2M against a real ~1.9M).
-            if !blockFitIsExpired(now: now), lastCalibratedAt != nil {
-                return unit == .tokens ? Double(tokenBudget) : costBudget
-            }
-            let peak = peakBlockBudget(unit: unit)
-            if peak > 0 { return peak }
+            let fitted = window == .block ? lastCalibratedAt != nil && !blockFitIsExpired(now: now)
+                                          : weeklyCalibratedAt != nil && !weeklyFitIsExpired(now: now)
+            if fitted { return .fitted }
+            let peak = window == .block ? peakBlockBudget(unit: unit) : peakWeeklyBudget(unit: unit)
             // No completed history yet — fall back to the plan estimate.
-            return unit == .tokens ? Double(plan.tokenBudget) : plan.costBudget
+            return peak > 0 ? .anchor : .plan
         }
-        if autoBudgetFromPlan {
-            return unit == .tokens ? Double(plan.tokenBudget) : plan.costBudget
+        return autoBudgetFromPlan ? .plan : .custom
+    }
+
+    /// Where a gauge's fraction comes from: Claude's real % first, else `budgetSource`.
+    public func gaugeSource(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> GaugeSource {
+        serverLimit(window, now: now) != nil ? .server : budgetSource(window, unit: unit, now: now)
+    }
+
+    private func budget(_ window: GaugeWindow, from source: GaugeSource, unit: BudgetUnit) -> Double {
+        let block = window == .block
+        switch source {
+        case .anchor:
+            return block ? peakBlockBudget(unit: unit) : peakWeeklyBudget(unit: unit)
+        case .plan:
+            if block { return unit == .tokens ? Double(plan.tokenBudget) : plan.costBudget }
+            return unit == .tokens ? Double(plan.weeklyTokenBudget) : plan.weeklyCostBudget
+        // A fit and a custom budget live in the same stored fields — calibration writes there.
+        // `.server` never reaches here: `budgetSource` doesn't return it.
+        case .fitted, .custom, .server:
+            if block { return unit == .tokens ? Double(tokenBudget) : costBudget }
+            return unit == .tokens ? Double(weeklyTokenBudget) : weeklyCostBudget
         }
-        return unit == .tokens ? Double(tokenBudget) : costBudget
+    }
+
+    /// Clamped [0,1] fill for a gauge: Claude's real utilization when usable, else used ÷ budget.
+    public func gaugeFraction(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> Double {
+        if let s = serverLimit(window, now: now) { return s.fraction }
+        let budget = budget(window, from: budgetSource(window, unit: unit, now: now), unit: unit)
+        guard budget > 0 else { return 0 }
+        let value = window == .block ? blockValue(unit: unit) : weeklyValue(unit: unit)
+        return min(1, max(0, value / budget))
     }
 
     /// Auto budget = your heaviest completed 5h block + headroom, in the gauge's unit.
@@ -748,12 +798,7 @@ public final class MetricsStore {
 
     /// Clamped [0,1] fill for the bar. Prefers Claude's real utilization (from the
     /// statusline cache) when available; otherwise the local budget estimate.
-    public func blockFraction(unit: BudgetUnit) -> Double {
-        if let s = serverUsage?.fiveHour, serverFresh, s.isUsable() { return s.fraction }
-        let budget = blockBudget(unit: unit)
-        guard budget > 0 else { return 0 }
-        return min(1, max(0, blockValue(unit: unit) / budget))
-    }
+    public func blockFraction(unit: BudgetUnit) -> Double { gaugeFraction(.block, unit: unit) }
 
     public func blockBurnPerHour(unit: BudgetUnit, now: Date = Date()) -> Double {
         guard let b = activeBlock else { return 0 }
@@ -775,18 +820,7 @@ public final class MetricsStore {
     }
 
     public func weeklyBudget(unit: BudgetUnit, now: Date = Date()) -> Double {
-        if autoPeakBudget {
-            if !weeklyFitIsExpired(now: now), weeklyCalibratedAt != nil {
-                return unit == .tokens ? Double(weeklyTokenBudget) : weeklyCostBudget
-            }
-            let peak = peakWeeklyBudget(unit: unit)
-            if peak > 0 { return peak }
-            return unit == .tokens ? Double(plan.weeklyTokenBudget) : plan.weeklyCostBudget
-        }
-        if autoBudgetFromPlan {
-            return unit == .tokens ? Double(plan.weeklyTokenBudget) : plan.weeklyCostBudget
-        }
-        return unit == .tokens ? Double(weeklyTokenBudget) : weeklyCostBudget
+        budget(.weekly, from: budgetSource(.weekly, unit: unit, now: now), unit: unit)
     }
 
     /// Auto budget = your heaviest completed weekly window + headroom, in the gauge's unit.
@@ -796,12 +830,7 @@ public final class MetricsStore {
         return base * (1 + peakHeadroom)
     }
 
-    public func weeklyFraction(unit: BudgetUnit) -> Double {
-        if let s = serverUsage?.sevenDay, serverFresh, s.isUsable() { return s.fraction }
-        let budget = weeklyBudget(unit: unit)
-        guard budget > 0 else { return 0 }
-        return min(1, max(0, weeklyValue(unit: unit) / budget))
-    }
+    public func weeklyFraction(unit: BudgetUnit) -> Double { gaugeFraction(.weekly, unit: unit) }
 
     /// How much budget remains (clamped ≥ 0).
     public func blockRemaining(unit: BudgetUnit) -> Double {
@@ -1174,7 +1203,7 @@ public final class MetricsStore {
                 // going to store instead of truncating toward the previous one.
                 let rounded = Date(timeIntervalSinceReferenceDate:
                     (sevenEnd.timeIntervalSinceReferenceDate / 60).rounded() * 60)
-                let c = Calendar.current.dateComponents([.weekday, .hour, .minute], from: rounded)
+                let c = calendar.dateComponents([.weekday, .hour, .minute], from: rounded)
                 if let wd = c.weekday, let h = c.hour, let m = c.minute {
                     weeklyResetWeekday = wd
                     weeklyResetHour = h
@@ -1492,23 +1521,31 @@ public final class MetricsStore {
     }
     private var serverFresh: Bool { serverFresh(now: Date()) }
 
+    /// Claude's real reading for a gauge, when the cache is fresh and that window hasn't reset — the
+    /// one test for "this is Claude's %", shared by the fraction, the reset date and the source.
+    public func serverLimit(_ window: GaugeWindow, now: Date = Date()) -> ServerLimit? {
+        guard serverFresh(now: now),
+              let s = window == .block ? serverUsage?.fiveHour : serverUsage?.sevenDay,
+              s.isUsable(now: now) else { return nil }
+        return s
+    }
+
     /// True when Claude's real 5h utilization is available, fresh, and its window hasn't reset.
-    public var serverDriven5h: Bool { serverFresh && serverUsage?.fiveHour?.isUsable() == true }
+    public var serverDriven5h: Bool { serverLimit(.block) != nil }
     /// True when Claude's real 7-day utilization is available, fresh, and its window hasn't reset.
-    public var serverDriven7d: Bool { serverFresh && serverUsage?.sevenDay?.isUsable() == true }
+    public var serverDriven7d: Bool { serverLimit(.weekly) != nil }
 
     /// Relative age of the statusline cache ("2m ago"), or nil if no cache was read.
     public var serverDataAge: String? { serverUsage.map { Format.relativeAge(from: $0.asOf) } }
 
     /// 5h reset moment — Claude's real reset when server-driven, else the local block end.
-    public var blockResetDate: Date? {
-        if serverDriven5h, let r = serverUsage?.fiveHour?.resetsAt { return r }
-        return activeBlock?.endsAt
-    }
+    public var blockResetDate: Date? { resetDate(.block) }
     /// Weekly reset moment — Claude's real reset when server-driven, else the local window end.
-    public var weeklyResetDate: Date? {
-        if serverDriven7d, let r = serverUsage?.sevenDay?.resetsAt { return r }
-        return weekReset
+    public var weeklyResetDate: Date? { resetDate(.weekly) }
+
+    public func resetDate(_ window: GaugeWindow, now: Date = Date()) -> Date? {
+        if let r = serverLimit(window, now: now)?.resetsAt { return r }
+        return window == .block ? activeBlock?.endsAt : weekReset
     }
 
     // MARK: - Mascot mood
@@ -1522,9 +1559,11 @@ public final class MetricsStore {
     /// signal — `groundCondition`, the terrain under the pet's feet — so each carries exactly one
     /// number. Don't fold weekly back in here; that would make the ground redundant and the face
     /// ambiguous again.
-    public var mascotEmotion: MascotEmotion {
-        guard activeBlock != nil || serverDriven5h else { return .sleeping }
-        switch blockFraction(unit: budgetUnit) {
+    public var mascotEmotion: MascotEmotion { mascotEmotion(now: Date()) }
+
+    public func mascotEmotion(now: Date) -> MascotEmotion {
+        guard activeBlock != nil || serverLimit(.block, now: now) != nil else { return .sleeping }
+        switch gaugeFraction(.block, unit: budgetUnit, now: now) {
         case ..<0.05: return .celebrating   // fresh window, lots of room
         case ..<0.25: return .happy
         case ..<0.50: return .content
@@ -1541,11 +1580,13 @@ public final class MetricsStore {
     /// The pet's ambient sky, derived from the same mood the face shows — so the two always agree,
     /// and the whole scene means one thing: your 5-hour session.
     public var weatherCondition: WeatherCondition { .from(mascotEmotion) }
+    public func weatherCondition(now: Date) -> WeatherCondition { .from(mascotEmotion(now: now)) }
 
     /// The ground under the pet: the **weekly** limit. Unlike the mood there is no idle state — a
     /// week keeps running whether or not a session is active, so the terrain always says something.
-    public var groundCondition: GroundCondition {
-        .from(weeklyFraction: weeklyFraction(unit: budgetUnit))
+    public var groundCondition: GroundCondition { groundCondition(now: Date()) }
+    public func groundCondition(now: Date) -> GroundCondition {
+        .from(weeklyFraction: gaugeFraction(.weekly, unit: budgetUnit, now: now))
     }
 
     /// What the mascot block is actually saying, in words — the hover text for the whole scene.
