@@ -20,6 +20,18 @@ Moved verbatim from CLAUDE.md's Architecture section; CLAUDE.md links here.
    ones. `budgetSource` (`.auto`/`.plan`/`.custom`, no relation) is a UI facade over the
    `autoPeakBudget` / `autoBudgetFromPlan` flags.
 
+**`fitted` means an untouched fit; `custom` means typed.** A fit and a typed budget share the same
+stored fields (`tokenBudget` and friends), so the stamp is what tells them apart: an unexpired
+`lastCalibratedAt` / `weeklyCalibratedAt` reports `fitted` under Auto *and* Custom (Plan divides by
+the plan's figures, so it stays `plan`). Typing over a gauge's budget in Settings goes through
+`setBudgetByHand`, which drops that gauge's stamp and fit % only, so it reads `custom` — a typed
+number, or a fit edited by hand — and its basis sentence stops saying "calibrated". The next fit
+stamps it again. Keep the clear at that boundary: both fit writers assign the fields *before*
+stamping them, and `loadConfig` / `init` assign them too, so a `didSet` would fire on every one.
+The denominator is the same stored field either way, so only the label moves. The weekly stamp's
+copy-from-5h migration in `loadConfig` runs only for pre-v0.5.0 prefs (no
+`calibrationWasAutomatic` key); after that a missing weekly stamp is deliberate.
+
 **A fitted budget expires by age (`calibrationExpiry`, 14 days), never by window reset.** A reset
 expires the *percentage*; the limit belongs to the plan. Tying the budget to the window discarded a
 good fit 4–5× a day and showed the local anchor instead — 6.2M against a real ~1.9M.

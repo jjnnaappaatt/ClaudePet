@@ -60,7 +60,7 @@ Epochs are integer seconds since 1970 UTC, rounded down. Fractions are 0…1.
 |---|---|---|---|
 | `fraction` | number | 0…1 | How full the gauge is, as the widget draws it. |
 | `resetsAt` | integer or null | epoch s | When the window resets: Claude's own reset when `source` is `server`, else ClaudePet's local window end. Null when the 5h gauge has no active session. |
-| `source` | string | — | Where `fraction` comes from, in resolution order: `server` (Claude's real %, from a fresh statusline cache whose window hasn't reset), `fitted` (used ÷ a budget back-solved from Claude's % within the last 14 days), `anchor` (used ÷ a budget from your own completed windows, which runs high), `plan` (used ÷ a tier-scaled plan estimate), `custom` (used ÷ the budget you typed in). |
+| `source` | string | — | Where `fraction` comes from, in resolution order: `server` (Claude's real %, from a fresh statusline cache whose window hasn't reset), `fitted` (used ÷ a budget back-solved from Claude's % within the last 14 days and not edited by hand since, whether Budget source is Auto or Custom), `anchor` (used ÷ a budget from your own completed windows, which runs high), `plan` (used ÷ a tier-scaled plan estimate), `custom` (used ÷ a budget you typed in, or a fit you later edited by hand, or one older than 14 days). Editing a gauge's budget by hand turns that gauge alone from `fitted` to `custom`; the next fit turns it back. |
 | `asOf` | integer or null | epoch s | When Claude reported the % (the statusline cache's mtime). Null unless `source` is `server`. |
 
 ### Today

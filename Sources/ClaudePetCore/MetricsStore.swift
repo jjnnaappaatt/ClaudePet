@@ -644,9 +644,13 @@ public final class MetricsStore {
         }
         if defaults.object(forKey: Key.weeklyCalibratedAt) != nil {
             weeklyCalibratedAt = Date(timeIntervalSince1970: defaults.double(forKey: Key.weeklyCalibratedAt))
-        } else {
+        } else if defaults.object(forKey: Key.calibrationWasAutomatic) == nil {
             // Migration: prefs written before the stamps were split carry one date covering both
             // gauges. Copy it across rather than treating the weekly side as never calibrated.
+            // Only for those prefs — the split build always writes `calibrationWasAutomatic` (both
+            // arrived in v0.5.0). Since then a missing weekly stamp is deliberate (a hand-typed weekly
+            // budget, or a session-only fit), and copying the 5h stamp over it would relabel a typed
+            // budget as fitted on the next launch.
             weeklyCalibratedAt = lastCalibratedAt
         }
         // Absent for budgets fitted before fit percentages were recorded — left nil, which reads as
@@ -757,19 +761,25 @@ public final class MetricsStore {
     /// and `budgetBasisDescription` switch on this, so the source the live snapshot reports and the
     /// sentence Settings shows both name the denominator the gauge actually used.
     public func estimateSource(_ window: GaugeWindow, unit: BudgetUnit, now: Date = Date()) -> GaugeSource {
+        // A fitted cap is the most accurate anchor, and it does NOT expire when the window
+        // resets — what resets is the percentage, not Claude's limit, which is a property of
+        // the plan. Tying it to the window meant the 5h budget was discarded 4–5× a day and
+        // replaced by the local estimate, which measured ~3× high (6.2M against a real ~1.9M).
+        // A stamp here means an untouched fit: `setBudgetByHand` drops it the moment the user
+        // types over that gauge's budget, so it is not ambiguous with a custom one.
+        let fitted = window == .block ? lastCalibratedAt != nil && !blockFitIsExpired(now: now)
+                                      : weeklyCalibratedAt != nil && !weeklyFitIsExpired(now: now)
         if autoPeakBudget {
-            // A fitted cap is the most accurate anchor, and it does NOT expire when the window
-            // resets — what resets is the percentage, not Claude's limit, which is a property of
-            // the plan. Tying it to the window meant the 5h budget was discarded 4–5× a day and
-            // replaced by the local estimate, which measured ~3× high (6.2M against a real ~1.9M).
-            let fitted = window == .block ? lastCalibratedAt != nil && !blockFitIsExpired(now: now)
-                                          : weeklyCalibratedAt != nil && !weeklyFitIsExpired(now: now)
             if fitted { return .fitted }
             let peak = window == .block ? peakBlockBudget(unit: unit) : peakWeeklyBudget(unit: unit)
             // No completed history yet — fall back to the plan estimate.
             return peak > 0 ? .anchor : .plan
         }
-        return autoBudgetFromPlan ? .plan : .custom
+        // Plan divides by the plan's figures whatever the stored fields hold, so a fit lying in
+        // them is not what this gauge reads. Custom divides by those fields — the same denominator
+        // either way, so only the name differs: the fit, while it is still the user's untouched one.
+        if autoBudgetFromPlan { return .plan }
+        return fitted ? .fitted : .custom
     }
 
     /// Where a gauge's fraction comes from: Claude's real % first, else `estimateSource`.
@@ -1096,6 +1106,40 @@ public final class MetricsStore {
         let vals = todayHourly.map { unit == .usd ? $0.costUSD : Double(hourTokens($0)) }
         guard let m = vals.max(), m > 0 else { return nil }
         return vals.firstIndex(of: m)
+    }
+
+    // MARK: - Budgets typed by hand
+
+    /// A budget the user typed into Settings. It lands in the same fields a fit writes, so this is
+    /// the one place that can tell the two apart: it drops that gauge's fit stamp and percentage,
+    /// and the gauge reads `custom` rather than `fitted` / "calibrated" from here on.
+    ///
+    /// An explicit call from the Settings binding, not a `didSet` on the fields: both fit writers
+    /// assign the fields and only then stamp them, and `loadConfig` and `init`'s plan mirror assign
+    /// them too — none of those is an edit, and a `didSet` can't tell them from one. Each gauge
+    /// drops only its own stamp, since the two fit and expire independently. An unchanged value is
+    /// not an edit: a text field can commit the number it already shows.
+    public func setBudgetByHand(_ window: GaugeWindow, tokens: Int) {
+        guard tokens != (window == .block ? tokenBudget : weeklyTokenBudget) else { return }
+        if window == .block { tokenBudget = tokens } else { weeklyTokenBudget = tokens }
+        dropFit(window)
+    }
+
+    /// The US$ counterpart of `setBudgetByHand(_:tokens:)`.
+    public func setBudgetByHand(_ window: GaugeWindow, cost: Double) {
+        guard cost != (window == .block ? costBudget : weeklyCostBudget) else { return }
+        if window == .block { costBudget = cost } else { weeklyCostBudget = cost }
+        dropFit(window)
+    }
+
+    private func dropFit(_ window: GaugeWindow) {
+        if window == .block {
+            lastCalibratedAt = nil
+            blockFitPercent = nil
+        } else {
+            weeklyCalibratedAt = nil
+            weeklyFitPercent = nil
+        }
     }
 
     // MARK: - Calibration to Claude's /usage
@@ -1431,11 +1475,11 @@ public final class MetricsStore {
     /// worth ten of one back-solved at 10%.
     public func budgetBasisDescription(for window: GaugeWindow) -> String {
         let stamp = window == .block ? lastCalibratedAt : weeklyCalibratedAt
-        let expired = window == .block ? blockFitIsExpired() : weeklyFitIsExpired()
         let percent = window == .block ? blockFitPercent : weeklyFitPercent
         let source = estimateSource(window, unit: budgetUnit)
-        // A custom budget the Calibrate sheet wrote is still a fit, and says so while it is fresh.
-        if source == .fitted || source == .custom, let stamp, !expired {
+        // `.fitted` already means an unexpired, untouched fit — in Auto or Custom alike. A number the
+        // user typed is `.custom` and never reads as calibrated.
+        if source == .fitted, let stamp {
             let age = Format.relativeAge(from: stamp)
             let at = percent.map { " at \(Int($0.rounded()))%" } ?? ""
             return calibrationWasAutomatic ? "Claude's live usage — synced \(age)\(at)"
