@@ -1565,7 +1565,11 @@ public final class MetricsStore {
         // Claude's resets and hold more than one limit's worth.
         case .anchor: return "a rough upper bound from your own history — it runs high, and is not Anthropic's cap"
         case .plan: return "a tier-scaled plan estimate"
-        case .fitted, .custom, .server: return "your custom budget"
+        // "Custom" in copy means typed. Under Auto a typed edit drops the stamp and falls to anchor
+        // or plan, so `.custom` there is only a stamp no fit vouches for in the unit shown (a legacy
+        // sheet fit, a blank %, the other unit): name neither a fit nor a typed number.
+        case .fitted, .custom, .server:
+            return autoPeakBudget ? "a stored budget" : "your custom budget"
         }
     }
 

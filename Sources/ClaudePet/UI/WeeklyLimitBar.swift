@@ -39,8 +39,9 @@ struct WeeklyLimitBar: View {
         }
         return "Fixed 7-day window that resets to zero on a schedule (like the Claude app). "
             + "The % is measured against \(metrics.budgetBasisDescription(for: .weekly))."
-            // No stamp check of its own: `calibrationIsStale` fires only for a gauge holding a fit.
-            + (metrics.calibrationIsStale
+            // No stamp check of its own: it fires only for a gauge holding a fit. This gauge's own
+            // check: the combined one warned here about a 5h reset.
+            + (metrics.weeklyCalibrationIsStale()
                ? " A limit reset since you calibrated; re-calibrate in Settings to re-align." : "")
     }
 

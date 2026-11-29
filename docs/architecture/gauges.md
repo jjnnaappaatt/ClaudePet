@@ -35,7 +35,9 @@ Custom alike (Plan divides by the plan's figures, so it stays `plan`).
   a gauge whose % was left blank, though it still stamps both gauges; a statusline fit writes every
   unit with usage to divide. A $ budget typed by hand, then a Tokens calibrate, stays `custom` in $.
 - Under Auto an unexpired stamp the shown unit isn't covered by still divides by the stored field,
-  as before the units were recorded, and reads `custom`. Only the label moves, never a figure.
+  as before the units were recorded, and reads `custom`. Only the label moves, never a figure. Its
+  basis sentence is "a stored budget", not "your custom budget": under Auto a typed edit drops the
+  stamp and falls to anchor or plan, so this `custom` is never typed, and "custom" in copy means typed.
 - Prefs from before the units were recorded: an automatic fit loads as both units, a sheet fit as
   neither (the prefs don't say which unit was on screen). The weekly stamp's copy-from-5h migration
   runs only for pre-v0.5.0 prefs (no `calibrationWasAutomatic` key); after that a missing weekly
@@ -48,9 +50,9 @@ expires the *percentage*; the limit belongs to the plan. Tying the budget to the
 good fit 4–5× a day and showed the local anchor instead — 6.2M against a real ~1.9M.
 The private `blockReadingPredatesWindow` / `weeklyReadingPredatesWindow` survive only as the "same
 window?" test that `shouldAcceptFit` needs (true with no stamp); don't wire them back into the
-budget. The public `blockCalibrationIsStale` / `weeklyCalibrationIsStale` / `calibrationIsStale` are
-the tooltip's "a limit reset since you calibrated": true only while that gauge reads `fitted` and its
-window has reset since. No fit is never stale.
+budget. The public `blockCalibrationIsStale` / `weeklyCalibrationIsStale` are each gauge's tooltip
+"a limit reset since you calibrated" (the combined `calibrationIsStale` is for neither tooltip): true
+only while that gauge reads `fitted` and its window has reset since. No fit is never stale.
 
 **Newer is not better.** `budget = used ÷ %` has error ∝ 1/%, so a window that just reset (10–12%)
 gives a far worse fit than one near its limit — the same cap read anywhere from 1.87M to 3.16M
