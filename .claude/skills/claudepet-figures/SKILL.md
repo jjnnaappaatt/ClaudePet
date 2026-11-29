@@ -28,8 +28,10 @@ Silent: output stays identical, only AllocationTests / InFileDedupTests / DeltaS
 - Avoid `String.contains(String)` in hot paths (use `asciiContains`); build one `PriceResolver` per loop.
 
 ## Gauges and budgets
-- Order: fresh serverUsage (statusline, 30 min, window not reset) -> fitted budget (expires by age, 14 days, never by window reset) -> PeakEstimator quantile x (1+headroom) -> plan -> custom. 5h and weekly gauges are independent (separate stamps, staleness, descriptions); never re-merge them.
-- Never call `calibrateLimits` from `recompute()`. Clear `autoBudgetFromPlan` when writing budgets. Fits >= 98% are refused.
+- Order: fresh serverUsage (statusline, 30 min, window not reset), else `estimateSource` by Budget source. Auto: fitted -> an unexpired stamp no fit vouches for in the unit shown (`custom`, same field and figure) -> PeakEstimator quantile x (1+headroom) -> plan. Plan: plan. Custom: fitted -> custom. A fit expires by age (14 days), never by window reset. 5h and weekly gauges are independent (separate stamps, units, staleness, descriptions); never re-merge them.
+- `fitted` comes only from `holdsUntouchedFit`: that gauge's stamp is unexpired and its fit wrote the unit on screen (`blockFitUnits` / `weeklyFitUnits`). A typed budget goes through `setBudgetByHand`, which drops that gauge's stamp and fit %. Stamps persist by presence (`persistFits`): a nil is removed, never written as `0`. "your custom budget" shows only under Custom; under Auto a stored budget no fit vouches for reads "a stored budget". Long form: gauges.md, "`fitted` means an untouched fit".
+- When a diff gives a stored pref a new meaning (a stamp, a units key, a source or copy label, a reason stated in copy, a doc or CHANGELOG), check every figure, label and stated reason against each prefs state earlier releases wrote, not only the states the diff's own code writes: a pre-units sheet fit (vouches for neither unit) or automatic fit (both), pre-v0.5.0 prefs (no `calibrationWasAutomatic`, so the weekly stamp is copied from the 5h one), an old `0` 5h stamp, and a budget typed over a fit (the stamp stayed). gauges.md's "Prefs from before the units were recorded" bullet lists them. PR #23's round-3 fix checked only new states and regressed true copy for existing Calibrate-sheet users.
+- Never call `calibrateLimits` from `recompute()`. Clear `autoBudgetFromPlan` when writing budgets. Statusline fits above 98% (`autoCalibrationMaxPercent`) are refused.
 - mascotEmotion reads blockFraction only; ground is weekly.
 
 ## Token bases

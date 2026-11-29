@@ -22,4 +22,4 @@ Preconditions: `$S doctor` prints OK.
 ## Gotchas
 
 - `OPENSETTINGS` never terminates by itself. Always give it a short `VERIFY_TIMEOUT`.
-- `budgetBasisDescription` text belongs to the Settings view, but the only machine-readable way to read it against real data is `CLAUDEPET_HEARTBEAT` (see CLAUDE.md).
+- `budgetBasisDescription` text belongs to Settings and the gauge tooltips. `CLAUDEPET_HEARTBEAT` is the only machine-readable copy against real data, and it carries the 5h sentence alone (`budgetBasis`), beside `sessionBudget` and `weeklyBudget`: no weekly sentence and no gauge source. A criterion on the weekly sentence, a tooltip's copy or a gauge's source (beyond the widget's `live` badge) reports `recipe does not cover …`; each gauge's source is published as data only in live.json's `source` (`docs/live-json.md`).

@@ -36,10 +36,15 @@ Custom alike (Plan divides by the plan's figures, so it stays `plan`).
   unit with usage to divide. A $ budget typed by hand, then a Tokens calibrate, stays `custom` in $.
 - Under Auto an unexpired stamp the shown unit isn't covered by still divides by the stored field,
   as before the units were recorded, and reads `custom`. Only the label moves, never a figure. Its
-  basis sentence is "a stored budget", not "your custom budget": under Auto a typed edit drops the
-  stamp and falls to anchor or plan, so this `custom` is never typed, and "custom" in copy means typed.
+  basis sentence is "a stored budget", not "your custom budget", because nothing shows what that
+  field holds. A hand edit made in this release drops the stamp and falls to anchor or plan, but a
+  Custom budget typed after a Calibrate-sheet fit on an older release, read under Auto while that
+  fit is under 14 days old, loads in this same state, as a legacy sheet fit does. So the copy stays
+  neutral: it names neither a fit nor a typed number.
 - Prefs from before the units were recorded: an automatic fit loads as both units, a sheet fit as
-  neither (the prefs don't say which unit was on screen). The weekly stamp's copy-from-5h migration
+  neither (the prefs don't say which unit was on screen). Those releases kept the stamp when a
+  budget was typed over a fit, so such prefs load as that fit: unvouched after a sheet fit, `fitted`
+  in both units after a statusline fit. The weekly stamp's copy-from-5h migration
   runs only for pre-v0.5.0 prefs (no `calibrationWasAutomatic` key); after that a missing weekly
   stamp is deliberate. A stored 5h stamp of `0` (the old sentinel) loads as absent.
 - Both persisters write the fit fields through `persistFits`, by presence: a nil stamp is removed,
@@ -57,7 +62,7 @@ only while that gauge reads `fitted` and its window has reset since. No fit is n
 **Newer is not better.** `budget = used ÷ %` has error ∝ 1/%, so a window that just reset (10–12%)
 gives a far worse fit than one near its limit — the same cap read anywhere from 1.87M to 3.16M
 depending only on when it was sampled. `shouldAcceptFit` stores each fit's percentage and defends
-it, decaying that claim linearly to nothing over `calibrationExpiry`. Readings ≥
+it, decaying that claim linearly to nothing over `calibrationExpiry`. Readings above
 `autoCalibrationMaxPercent` (98) are refused — throttled turns still get logged, so `used ÷ 1.0`
 overshoots.
 
