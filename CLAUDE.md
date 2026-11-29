@@ -14,7 +14,8 @@ open ClaudePet.app
 ```
 
 There are no external dependencies (`Package.swift` declares none), so `swift test` works offline
-immediately after cloning. CI (`.github/workflows/test.yml`) runs `swift test` on macOS 15 / Swift 6.
+immediately after cloning. CI (`.github/workflows/test.yml`) runs `swift test` on macOS 15 / Swift 6 on every push to main, and on a PR
+only when it touches `Package.swift`, `Package.resolved`, `Sources/`, `Tests/` or `.github/` (selection in `.github/scripts/ci-select.sh`).
 
 `swift-tools-version: 6.0`, but every target sets `.swiftLanguageMode(.v5)` — don't assume Swift 6
 strict-concurrency diagnostics are on.

@@ -1,0 +1,7 @@
+workflows: f069a241fcaf4468dd94ce3b5f70283664fdfcb6
+date: 2026-11-29
+# billed minutes (GitHub rounds each job up; macOS-15 runner for test, ubuntu-latest for changes)
+case                     before                after
+docs/.claude-only PR     2 (test, macOS)       1 (changes, ubuntu)
+code PR (Sources/Tests)  1-2 (test, macOS)     1 ubuntu + 1-2 macOS
+push to main             2 (test, macOS)       2 (test, macOS; changes skipped)

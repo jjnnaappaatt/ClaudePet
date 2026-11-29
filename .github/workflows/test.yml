@@ -7,7 +7,26 @@ on:
     branches: [main]
 
 jobs:
+  # A PR that touches nothing `swift test` reads (docs, .claude, frontend, scripts) skips the macOS job.
+  # The push to main never runs this job and always runs `test`, so a wrong rule shows up right after merge.
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      test: ${{ steps.select.outputs.test }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2   # a PR checks out its merge commit; HEAD^1 is the base it merged onto
+      - id: select
+        shell: bash
+        run: |
+          git -c core.quotepath=off diff --no-renames --name-only HEAD^1 HEAD \
+            | bash .github/scripts/ci-select.sh "${{ github.event_name }}" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.test == 'true') }}
     runs-on: macos-15      # ships Xcode 16 / Swift 6
     steps:
       - uses: actions/checkout@v5
