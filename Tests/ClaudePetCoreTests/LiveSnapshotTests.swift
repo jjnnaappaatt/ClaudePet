@@ -447,7 +447,8 @@ import Foundation
 
     /// Three absolute-path projects across several cycle days, one turn in a subdirectory of its
     /// project (grouped by its project directory, not its cwd), one run at `/`, one with no cwd,
-    /// and one turn before the cycle that neither breakdown may hold.
+    /// one in the test user's home folder and one in `/Users` above it, a subagent turn with cache
+    /// reads, and one turn before the cycle that neither breakdown may hold.
     private func projectStore() -> MetricsStore {
         let root = Self.projectRoot
         let day: TimeInterval = 86_400
@@ -461,6 +462,15 @@ import Foundation
             TestSupport.entry(at: Self.now.addingTimeInterval(-15 * day), input: 900, output: 100),
             TestSupport.entry(at: Self.now.addingTimeInterval(-40 * day), input: 5_000, output: 5_000,
                               project: "\(root)/Gamma"),
+            // A session started in the home folder: its last path component is the account name.
+            TestSupport.entry(at: Self.now.addingTimeInterval(-1 * day), input: 1_000, output: 1_000,
+                              project: "/Users/claudepet-tester"),
+            TestSupport.entry(at: Self.now.addingTimeInterval(-3 * day), input: 500, output: 500,
+                              project: "/Users"),
+            // Cache reads on a subagent turn, so the subagent work and total baselines differ.
+            TestSupport.entry(at: Self.now.addingTimeInterval(-4 * day), model: "claude-sonnet-4-6",
+                              input: 4_000, output: 2_000, cacheRead: 60_000, sidechain: true,
+                              project: "\(root)/Beta"),
         ]
         return store(rich: true, extra: extra)
     }
@@ -488,6 +498,8 @@ import Foundation
     @Test func noProjectNameOrStringInTheFileIsAPath() throws {
         let snap = projectStore().liveSnapshot(now: Self.now)
         #expect(snap.projects.rows.allSatisfy { !$0.name.contains("/") && !$0.name.isEmpty })
+        // The home folder and `/Users` above it get the fixed label, not the account name or "Users".
+        #expect(Set(snap.projects.rows.map(\.name)) == ["Alpha", "Beta", "Gamma", "—", "~"])
         var strings: [String] = []
         func walk(_ v: Any) {
             if let s = v as? String { strings.append(s) }
@@ -499,6 +511,46 @@ import Foundation
         for s in strings {
             #expect(!s.hasPrefix("/") && !s.contains("claudepet-tester"), "path in the file: \(s)")
         }
+    }
+
+    /// Each pace, subagent and period figure is the store's own at the builder's `now`. The golden
+    /// store can't show a swapped pair (its work equals its total, its week its calendar week, its
+    /// two daily averages each other), so this store makes every pair differ first.
+    @Test func paceSubagentsAndPeriodsAreTheStoresOwnFigures() throws {
+        let s = projectStore()
+        let snap = s.liveSnapshot(now: Self.now)
+        let cal = s.calendar
+        // The store's token averages follow `tokenBasis`; the file carries both bases at once.
+        s.tokenBasis = .work
+        let avgWork = s.dailyAverage(unit: .tokens, now: Self.now, calendar: cal)
+        let avgSubWork = s.subagentDailyAverage(unit: .tokens, now: Self.now, calendar: cal)
+        s.tokenBasis = .total
+        let avgTotal = s.dailyAverage(unit: .tokens, now: Self.now, calendar: cal)
+        let avgSubTotal = s.subagentDailyAverage(unit: .tokens, now: Self.now, calendar: cal)
+        let avgUSD = s.dailyAverage(unit: .usd, now: Self.now, calendar: cal)
+        let avgSubUSD = s.subagentDailyAverage(unit: .usd, now: Self.now, calendar: cal)
+        func amount(_ t: Totals) -> LiveSnapshot.Amount {
+            .init(work: t.workTokens, total: t.totalTokens, usd: t.costUSD)
+        }
+
+        try #require(avgWork != avgTotal && avgSubWork != avgSubTotal)
+        try #require(avgUSD != avgSubUSD && avgWork != avgSubWork && avgTotal != avgSubTotal)
+        try #require(amount(s.week) != amount(s.calendarWeek))
+        try #require(s.week.workTokens != s.week.totalTokens)
+        try #require(s.today.sidechainWorkTokens != s.today.sidechainTotalTokens)
+
+        #expect(snap.pace.avgWork == avgWork)
+        #expect(snap.pace.avgTotal == avgTotal)
+        #expect(snap.pace.avgUSD == avgUSD)
+        #expect(snap.pace.baselineDays == MetricsStore.dailyBaselineDays)
+        #expect(snap.subagents.subWork == s.today.sidechainWorkTokens)
+        #expect(snap.subagents.subTotal == s.today.sidechainTotalTokens)
+        #expect(snap.subagents.avgSubWork == avgSubWork)
+        #expect(snap.subagents.avgSubTotal == avgSubTotal)
+        #expect(snap.subagents.avgSubUSD == avgSubUSD)
+        #expect(snap.periods.week == amount(s.week))
+        #expect(snap.periods.calendarWeek == amount(s.calendarWeek))
+        #expect(snap.periods.cycle == amount(s.cycle))
     }
 
     @Test func statsIsNullWithoutACache() {

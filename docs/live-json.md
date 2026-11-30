@@ -43,8 +43,10 @@ still between real changes. A reader computes countdowns from `resetsAt`.
 ## Privacy
 
 The file can be read by any process running as you. Since the dashboard blocks were added it holds
-**project folder names** (the last path component only, never a full path, so no username or folder
-tree) and **per-project spend** for the current billing cycle, besides the figures above.
+**project folder names** (the last path component only, never a full path) and **per-project
+spend** for the current billing cycle, besides the figures above. A project that is a home folder
+(`/Users/<name>`, `/home/<name>`) or the folder holding the homes (`/Users`, `/home`) is named `~`,
+and `/` itself `—`, so neither the account name nor any folder above a project's own is written.
 
 ## Fields
 
@@ -70,7 +72,7 @@ Epochs are integer seconds since 1970 UTC, rounded down. Fractions are 0…1.
 | `hours24` | array of Hour | — | Today in 24 local-hour buckets, as the 24-hour chart draws it. |
 | `account` | Account | — | Plan and billing figures for the billing line. |
 | `subagents` | Subagents | — | Today's subagent slice and its baselines. |
-| `cycleDaily` | array of Day | — | One row per date of the current billing cycle, as the dashboard's cycle calendar draws it. Sums exactly to `periods.cycle`. |
+| `cycleDaily` | array of Day | — | One row per date of the current billing cycle, as the dashboard's cycle calendar draws it. Its `work` and `total` sum exactly to `periods.cycle`; its `usd` sums to it within floating-point rounding. |
 | `projects` | Projects | — | This billing cycle split by project. |
 | `stats` | Stats or null | — | Claude Code's `/stats` figures. Null when there is no `/stats` cache. |
 | `device` | string or null | — | The Mac's coarse thermal state: `nominal`, `fair`, `serious` or `critical`. Null when the writer had no reading. No °C and no CPU %: they change every sample. |
@@ -242,8 +244,8 @@ active **subagent** day. The per-day share comes from `days7`'s `subWork`/`subTo
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
 | `window` | string | — | Always `cycle`: the current billing cycle. The app's own dashboard lists all-time projects; the file carries this cycle's. |
-| `rows` | array | — | **Every** project of the cycle, grouped by project directory as the app groups them, so the rows sum exactly to `periods.cycle`. Sort by the chosen basis and cut where you like ("top 8 + N more"). |
-| `rows[].name` | string | — | The folder's own name, never a path, never containing `/`. `—` when the transcript recorded none. Two projects can share a name. |
+| `rows` | array | — | **Every** project of the cycle, grouped by project directory as the app groups them, so the rows' `work` and `total` sum exactly to `periods.cycle` and their `usd` within floating-point rounding. Sort by the chosen basis and cut where you like ("top 8 + N more"). |
+| `rows[].name` | string | — | The folder's own name, never a path, never containing `/`. `~` for a home folder or the folder holding the homes, never the account name. `—` when the transcript recorded none, and for `/`. Two projects can share a name. |
 | `rows[].work`, `.total`, `.usd` | integer, integer, number | tokens, tokens, USD | The project's slice of the cycle. |
 
 ### Stats

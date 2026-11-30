@@ -283,9 +283,23 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    /// A folder name safe to publish: the last path component, and "—" for anything that is empty
-    /// or still holds a separator.
+    /// The fixed name of a row whose project is a home folder (`/Users/<name>`, `/home/<name>`) or
+    /// the folder that holds the homes.
+    public static let homeProjectName = "~"
+
+    /// A folder name safe to publish: the last path component, "~" for a home folder, and "—" for
+    /// anything that is empty or still holds a separator (`/` itself).
+    ///
+    /// A session started in the home folder resolves to `/Users/<name>`, whose last component is the
+    /// account name — so the last component alone would write the username into a file any local
+    /// process can read. The home is recognised by its path shape rather than read from the machine,
+    /// so Core stays free of the environment and the label cannot depend on who runs it.
     static func projectName(_ p: ProjectTotal) -> String {
+        let parts = p.path.split(separator: "/", omittingEmptySubsequences: true)
+        if p.path.hasPrefix("/"), (1...2).contains(parts.count),
+           ["users", "home"].contains(parts[0].lowercased()) {
+            return homeProjectName
+        }
         let name = p.displayName
         return name.isEmpty || name.contains("/") ? "—" : name
     }
