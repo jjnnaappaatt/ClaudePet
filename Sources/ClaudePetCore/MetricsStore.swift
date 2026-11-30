@@ -924,13 +924,21 @@ public final class MetricsStore {
     /// not "the last N days, some of which were empty". It also means the work and subagent
     /// baselines legitimately span different dates: on real data 07-01…08-01 against 06-28…07-31,
     /// because a day with no delegated turns must not use up a subagent slot.
-    func priorDayValues(_ pick: (DayTotal) -> Double,
+    private func priorDayValues(_ pick: (DayTotal) -> Double,
                                 now: Date, calendar: Calendar) -> [Double] {
         allTimeDaily
             .filter { !calendar.isDate($0.date, inSameDayAs: now) }
             .map(pick)
             .filter { $0 > 0 }
             .suffix(Self.dailyBaselineDays)
+    }
+
+    /// The mean of `priorDayValues`, 0 with no history. The daily and subagent averages are this
+    /// over one unit; live.json takes it per field so both token bases ride in one file.
+    func priorDayMean(_ pick: (DayTotal) -> Double, now: Date, calendar: Calendar) -> Double {
+        let priors = priorDayValues(pick, now: now, calendar: calendar)
+        guard !priors.isEmpty else { return 0 }
+        return priors.reduce(0, +) / Double(priors.count)
     }
 
     /// Is this the `weekDaily` bucket holding `now` — i.e. the "today" bar?
@@ -971,9 +979,7 @@ public final class MetricsStore {
     /// average…" while the figure above it was perfectly correct — reported live, several times a
     /// month. A lifetime series has no such cliff.
     public func dailyAverage(unit: BudgetUnit, now: Date = Date(), calendar: Calendar = .current) -> Double {
-        let priors = priorDayValues({ dayValue($0, unit: unit) }, now: now, calendar: calendar)
-        guard !priors.isEmpty else { return 0 }
-        return priors.reduce(0, +) / Double(priors.count)
+        priorDayMean({ dayValue($0, unit: unit) }, now: now, calendar: calendar)
     }
 
     /// Bar fill: a usual day fills the bar, so the fill IS "today as a share of a usual day" and
@@ -1024,9 +1030,7 @@ public final class MetricsStore {
     /// OWN active days, so a day that ran turns and delegated none of them doesn't use up a slot.
     public func subagentDailyAverage(unit: BudgetUnit, now: Date = Date(),
                                      calendar: Calendar = .current) -> Double {
-        let priors = priorDayValues({ daySidechainValue($0, unit: unit) }, now: now, calendar: calendar)
-        guard !priors.isEmpty else { return 0 }
-        return priors.reduce(0, +) / Double(priors.count)
+        priorDayMean({ daySidechainValue($0, unit: unit) }, now: now, calendar: calendar)
     }
 
     /// Same fix as `dailyTodayValue`, same reason: `calendarWeekDaily`, not `weekDaily`.

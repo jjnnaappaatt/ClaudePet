@@ -396,10 +396,7 @@ extension MetricsStore {
                          asOf: source == .server ? serverUsage.map { epoch($0.asOf) } : nil,
                          caption: caption(w, source: source, now: now))
         }
-        func mean(_ pick: (DayTotal) -> Double) -> Double {
-            let v = priorDayValues(pick, now: now, calendar: calendar)
-            return v.isEmpty ? 0 : v.reduce(0, +) / Double(v.count)
-        }
+        func mean(_ pick: (DayTotal) -> Double) -> Double { priorDayMean(pick, now: now, calendar: calendar) }
         func amount(_ t: Totals) -> LiveSnapshot.Amount {
             .init(work: t.workTokens, total: t.totalTokens, usd: t.costUSD)
         }
