@@ -6,7 +6,7 @@ public enum GaugeSource: String, Codable, Sendable, CaseIterable {
     case server, fitted, anchor, plan, custom
 }
 
-/// The **live snapshot**: what the widget shows, published to `~/.claude/claudepet/live.json` for
+/// The **live snapshot**: what the widget and dashboard show, published to `~/.claude/claudepet/live.json` for
 /// the Claude Desktop pane. docs/live-json.md is the contract; `Fixtures/live.json` pins it.
 ///
 /// Absolute epochs only — no countdowns, no "synced 2m ago" — so the bytes stay identical between
