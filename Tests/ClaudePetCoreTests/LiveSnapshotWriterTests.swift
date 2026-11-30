@@ -9,7 +9,7 @@ import Foundation
     private let t0 = Date(timeIntervalSince1970: 1_795_176_420)
 
     /// Only the two clock fields follow `now`; the content is pinned to `t0`.
-    private func snapshot(at now: Date, fraction: Double = 0.4) -> LiveSnapshot {
+    private func snapshot(at now: Date, fraction: Double = 0.4, device: String? = nil) -> LiveSnapshot {
         let epoch = Int(t0.timeIntervalSince1970)
         let caption = LiveSnapshot.Caption(unit: .tokens, weighted: true, value: 1, budget: nil,
                                            remaining: nil, usedWork: 1, usedTotal: 2, usedUSD: 1,
@@ -38,7 +38,19 @@ import Foundation
             subagents: .init(subWork: 0, subTotal: 0, avgSubWork: 0, avgSubTotal: 0, avgSubUSD: 0),
             cycleDaily: [],
             projects: .init(window: "cycle", rows: []),
-            stats: nil, device: nil)
+            stats: nil, device: device)
+    }
+
+    /// The thermal state is sampled on every tick, but only a change of state is a change of content:
+    /// a steady Mac must not rewrite the file every 30 s, and a Mac that heats up must.
+    @Test func rewritesWhenOnlyTheThermalStateChanges() {
+        let url = target()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+        let w = LiveSnapshotWriter(url: url)
+        #expect(w.publish(snapshot(at: t0, device: "fair"), now: t0))
+        #expect(!w.publish(snapshot(at: t0.addingTimeInterval(30), device: "fair"), now: t0.addingTimeInterval(30)))
+        #expect(w.publish(snapshot(at: t0.addingTimeInterval(60), device: "serious"), now: t0.addingTimeInterval(60)))
+        #expect(w.writeCount == 2)
     }
 
     /// A directory that doesn't exist yet, so the first write must create it.
