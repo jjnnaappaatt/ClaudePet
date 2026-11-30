@@ -47,22 +47,31 @@ import Foundation
     /// Two hours of work ending five minutes ago — enough for an active 5h block — plus, when
     /// `history` is set, one completed block two days back, which is what the 5h anchor is fitted
     /// over. No completed *week*, so the weekly anchor stays empty.
-    private func entries(history: Bool) -> [UsageEntry] {
+    ///
+    /// `rich` gives the same turns absolute project paths and subagent flags. Neither moves a v1
+    /// figure, so the golden store can carry them and still pin the v1 keys byte for byte.
+    private func entries(history: Bool, rich: Bool = false) -> [UsageEntry] {
+        func project(_ name: String) -> String { rich ? "\(Self.projectRoot)/\(name)" : "" }
         var e = [
             TestSupport.entry(at: Self.now.addingTimeInterval(-2 * 3600), model: "claude-sonnet-4-6",
-                              input: 40_000, output: 20_000, cacheRead: 300_000),
+                              input: 40_000, output: 20_000, cacheRead: 300_000, project: project("Alpha")),
             TestSupport.entry(at: Self.now.addingTimeInterval(-300), model: "claude-sonnet-4-6",
-                              input: 30_000, output: 10_000, cacheRead: 200_000),
+                              input: 30_000, output: 10_000, cacheRead: 200_000, sidechain: rich,
+                              project: project("Beta")),
         ]
         if history {
             e.append(TestSupport.entry(at: Self.now.addingTimeInterval(-2 * 86_400), model: "claude-sonnet-4-6",
-                                       input: 300_000, output: 100_000))
+                                       input: 300_000, output: 100_000, sidechain: rich,
+                                       project: project("Alpha")))
         }
         return e
     }
 
+    /// A home-directory-shaped prefix: no part of it may reach the file.
+    static let projectRoot = "/Users/claudepet-tester/Code"
+
     private func store(statusline: String? = nil, codex: String? = nil, history: Bool = true,
-                       extra: [UsageEntry] = [],
+                       rich: Bool = false, extra: [UsageEntry] = [],
                        configure: (MetricsStore) -> Void = { _ in }) -> MetricsStore {
         let s = TestSupport.store(defaults: freshDefaults())
         s.calendar = TestSupport.utc
@@ -70,7 +79,7 @@ import Foundation
         if let statusline { s.statuslineCachePath = statusline }
         if let codex { s.codexUsageCachePath = codex }
         configure(s)
-        s.ingestForTesting(entries(history: history) + extra)
+        s.ingestForTesting(entries(history: history, rich: rich) + extra)
         s.recompute(now: Self.now)
         return s
     }
@@ -248,16 +257,59 @@ import Foundation
 
     // MARK: - Encoding and the golden fixture
 
+    /// A `/stats` cache through `Self.now`'s own UTC day, so the streak is live. 2025-11-15 is the
+    /// oldest day the 371-day heatmap keeps, 2025-11-14 the first it drops; 2025-06-02 is older
+    /// still and only weighs on the quartiles.
+    static let statsJSON = #"""
+    {
+      "version": 4,
+      "lastComputedDate": "2026-11-20",
+      "totalSessions": 42,
+      "totalMessages": 1530,
+      "hourCounts": {"9": 5, "14": 11},
+      "firstSessionDate": "2025-06-02T09:40:38.571Z",
+      "longestSession": {"sessionId":"s1","duration":7384000,"messageCount":321,"timestamp":"2026-10-03T08:00:00.000Z"},
+      "dailyActivity": [
+        {"date":"2025-06-02","messageCount":50,"sessionCount":1,"toolCallCount":0},
+        {"date":"2025-11-14","messageCount":70,"sessionCount":1,"toolCallCount":0},
+        {"date":"2025-11-15","messageCount":90,"sessionCount":2,"toolCallCount":0},
+        {"date":"2026-11-01","messageCount":120,"sessionCount":3,"toolCallCount":0},
+        {"date":"2026-11-18","messageCount":900,"sessionCount":20,"toolCallCount":0},
+        {"date":"2026-11-19","messageCount":220,"sessionCount":9,"toolCallCount":0},
+        {"date":"2026-11-20","messageCount":80,"sessionCount":6,"toolCallCount":0}
+      ],
+      "modelUsage": {
+        "claude-opus-4-8":   {"inputTokens":220000,"outputTokens":890000,"cacheReadInputTokens":19000000,"cacheCreationInputTokens":420000,"costUSD":0},
+        "claude-sonnet-4-6": {"inputTokens":87000,"outputTokens":1000000,"cacheReadInputTokens":94000000,"cacheCreationInputTokens":390000,"costUSD":0}
+      }
+    }
+    """#
+
+    private func writeStats(_ json: String = LiveSnapshotTests.statsJSON) -> String {
+        let path = NSTemporaryDirectory() + "claudepet-live-stats-\(UUID().uuidString).json"
+        try! json.write(toFile: path, atomically: true, encoding: .utf8)
+        return path
+    }
+
     /// The state the golden file is built from: Claude's 5h % live, the weekly window already reset
     /// in the cache (so the weekly gauge is a local plan estimate), and one Codex window of each kind.
+    /// The blocks added under v1 get their data from things no v1 figure reads: absolute project
+    /// paths and subagent flags on the same turns, a `/stats` cache, and the billing settings.
     private func goldenStore() -> (MetricsStore, cleanup: () -> Void) {
         let t = Int(Self.now.timeIntervalSince1970)
         let statusline = writeStatusline(fiveHour: 42, sevenDay: 61, sevenResetsIn: -3600)
         let codex = NSTemporaryDirectory() + "claudepet-live-codex-\(UUID().uuidString).tsv"
         try! "300\t47\t\(t + 3600)\t\(t - 600)\t52000\n10080\t12\t\(t - 60)\t\(t - 86_400)\t90000\n"
             .write(toFile: codex, atomically: true, encoding: .utf8)
-        let s = store(statusline: statusline, codex: codex)
-        return (s, { [statusline, codex].forEach { try? FileManager.default.removeItem(atPath: $0) } })
+        let stats = writeStats()
+        let s = store(statusline: statusline, codex: codex, rich: true) {
+            $0.statsCachePath = stats
+            $0.monthlyPrice = 100
+            $0.creditSpent = 12.5
+            $0.creditLimit = 50
+            $0.creditBalance = 37.5
+        }
+        return (s, { [statusline, codex, stats].forEach { try? FileManager.default.removeItem(atPath: $0) } })
     }
 
     @Test func encodingIsByteIdenticalAcrossTwoBuildsOfOneState() throws {
@@ -283,7 +335,7 @@ import Foundation
     /// changed meaning, and update docs/live-json.md in the same change.
     @Test func matchesTheGoldenFixture() throws {
         let (s, done) = goldenStore(); defer { done() }
-        let snap = s.liveSnapshot(now: Self.now)
+        let snap = s.liveSnapshot(now: Self.now, device: .fair)
         #expect(snap.fiveHour.source == .server)
         #expect(snap.weekly.source == .plan)
         let bytes = try snap.encoded()
@@ -293,5 +345,222 @@ import Foundation
         let golden = try Data(contentsOf: Self.goldenURL)
         #expect(bytes == golden, "live.json drifted from Fixtures/live.json")
         #expect(try JSONDecoder().decode(LiveSnapshot.self, from: golden) == snap)
+    }
+
+    // MARK: - The blocks added under v1
+
+    private func object(_ snap: LiveSnapshot) throws -> [String: Any] {
+        try JSONSerialization.jsonObject(with: snap.encoded()) as! [String: Any]
+    }
+
+    /// A reader takes an absent block to mean an older writer, so a new writer must write every one
+    /// even with nothing in it. Checked on the JSON, where a dropped key would show.
+    @Test func everyNewBlockIsWrittenOnAnEmptyStore() throws {
+        let s = TestSupport.store(defaults: freshDefaults())
+        s.calendar = TestSupport.utc
+        s.account = .unknown
+        s.ingestForTesting([])
+        s.recompute(now: Self.now)
+        let obj = try object(s.liveSnapshot(now: Self.now))
+        for key in ["todayByModel", "pace", "periods", "days7", "hours24", "account", "subagents",
+                    "cycleDaily", "projects", "stats", "device"] {
+            #expect(obj.keys.contains(key), "\(key) missing")
+        }
+        #expect(obj["stats"] is NSNull)
+        #expect(obj["device"] is NSNull)
+        #expect(obj["todayByModel"] is [Any] && obj["cycleDaily"] is [Any] && obj["days7"] is [Any])
+        let projects = try #require(obj["projects"] as? [String: Any])
+        #expect(projects["window"] as? String == "cycle")
+        #expect((projects["rows"] as? [Any])?.isEmpty == true)
+        for gauge in ["fiveHour", "weekly"] {
+            let caption = try #require((obj[gauge] as? [String: Any])?["caption"] as? [String: Any],
+                                       "\(gauge).caption missing")
+            for key in ["unit", "weighted", "value", "budget", "remaining", "usedWork", "usedTotal",
+                        "usedUSD", "blockStartedAt"] {
+                #expect(caption.keys.contains(key), "\(gauge).caption.\(key) missing")
+            }
+            #expect(caption["blockStartedAt"] is NSNull)
+        }
+    }
+
+    /// The fit is 13 days old at the pinned `now` and past its 14-day expiry by the wall clock, so
+    /// the `Date()`-reading `blockRemaining` divides by a different budget than the file must.
+    @Test func captionBudgetIsResolvedAtTheBuildersNowNotTheWallClock() throws {
+        #expect(Date().timeIntervalSince(Self.now) > 86_400, "the wall clock must be past the fit's expiry")
+        let stamp = Self.now.addingTimeInterval(-13 * 86_400)
+        let s = store {
+            $0.tokenBudget = 9_000_000
+            $0.weeklyTokenBudget = 90_000_000
+            $0.lastCalibratedAt = stamp
+            $0.weeklyCalibratedAt = stamp
+        }
+        let snap = s.liveSnapshot(now: Self.now)
+        #expect(snap.fiveHour.source == .fitted && snap.weekly.source == .fitted)
+        let five = snap.fiveHour.caption, week = snap.weekly.caption
+        #expect(five.budget == 9_000_000)
+        #expect(week.budget == 90_000_000)
+        #expect(five.remaining == max(0, 9_000_000 - five.value))
+        #expect(week.remaining == max(0, 90_000_000 - week.value))
+        #expect(five.value == s.blockValue(unit: .tokens) && five.value > 0)
+        // What the wall-clock helpers say instead: the fit has expired there.
+        #expect(five.remaining != s.blockRemaining(unit: .tokens))
+        #expect(week.remaining != s.weeklyRemaining(unit: .tokens))
+    }
+
+    @Test func captionHasNoBudgetForTheGaugeClaudeReports() {
+        let path = writeStatusline(fiveHour: 40, sevenDay: nil)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let snap = store(statusline: path).liveSnapshot(now: Self.now)
+        #expect(snap.fiveHour.source == .server)
+        #expect(snap.fiveHour.caption.budget == nil && snap.fiveHour.caption.remaining == nil)
+        #expect(snap.fiveHour.caption.value > 0)
+        #expect(snap.weekly.source != .server)
+        let week = snap.weekly.caption
+        #expect(week.budget != nil && week.remaining == max(0, week.budget! - week.value))
+    }
+
+    /// Weighting is a gauge-unit choice: it may move `value`/`budget`/`remaining`/`weighted`, never
+    /// the raw figures. An Opus turn makes the weighted value differ from the flat one.
+    @Test func weightingMovesOnlyTheGaugeUnitFields() {
+        let opus = TestSupport.entry(at: Self.now.addingTimeInterval(-3600), model: "claude-opus-4-8",
+                                     input: 50_000, output: 5_000)
+        let s = store(extra: [opus]) { $0.weightTokensByModel = true }
+        let on = s.liveSnapshot(now: Self.now)
+        s.weightTokensByModel = false
+        s.recompute(now: Self.now)
+        let off = s.liveSnapshot(now: Self.now)
+        for (a, b) in [(on.fiveHour.caption, off.fiveHour.caption), (on.weekly.caption, off.weekly.caption)] {
+            #expect(a.weighted && !b.weighted)
+            #expect(a.value != b.value)
+            #expect(a.usedWork == b.usedWork && a.usedTotal == b.usedTotal)
+            #expect(a.usedUSD == b.usedUSD && a.blockStartedAt == b.blockStartedAt)
+        }
+        // Each caption from its own window: the turn two days back is in the week, not the session.
+        let block = s.activeBlock!
+        #expect(on.fiveHour.caption.usedWork == block.workTokens)
+        #expect(on.fiveHour.caption.usedTotal == block.totalTokens)
+        #expect(on.fiveHour.caption.blockStartedAt == Int(block.actualStart.timeIntervalSince1970))
+        #expect(on.weekly.caption.usedWork == s.week.workTokens)
+        #expect(on.weekly.caption.usedWork > on.fiveHour.caption.usedWork)
+        #expect(on.weekly.caption.blockStartedAt == nil)
+    }
+
+    /// Three absolute-path projects across several cycle days, one turn in a subdirectory of its
+    /// project (grouped by its project directory, not its cwd), one run at `/`, one with no cwd,
+    /// and one turn before the cycle that neither breakdown may hold.
+    private func projectStore() -> MetricsStore {
+        let root = Self.projectRoot
+        let day: TimeInterval = 86_400
+        let extra = [
+            TestSupport.entry(at: Self.now.addingTimeInterval(-5 * day), model: "claude-opus-4-8",
+                              input: 11_000, output: 3_000, cacheRead: 90_000, project: "\(root)/Gamma"),
+            TestSupport.entry(at: Self.now.addingTimeInterval(-9 * day), input: 7_000, output: 1_000,
+                              project: "\(root)/Alpha/Sources/deep", projectDir: ProjectKey.encode("\(root)/Alpha")),
+            TestSupport.entry(at: Self.now.addingTimeInterval(-12 * day), model: "claude-haiku-4-5",
+                              input: 2_000, output: 500, cacheRead: 40_000, project: "/"),
+            TestSupport.entry(at: Self.now.addingTimeInterval(-15 * day), input: 900, output: 100),
+            TestSupport.entry(at: Self.now.addingTimeInterval(-40 * day), input: 5_000, output: 5_000,
+                              project: "\(root)/Gamma"),
+        ]
+        return store(rich: true, extra: extra)
+    }
+
+    @Test func cycleDailyAndProjectRowsEachSumToTheCycle() {
+        let s = projectStore()
+        let snap = s.liveSnapshot(now: Self.now)
+        let cycle = snap.periods.cycle
+        #expect(cycle == .init(work: s.cycle.workTokens, total: s.cycle.totalTokens, usd: s.cycle.costUSD))
+        #expect(snap.cycleDaily.count == s.cycleDaily.count)
+        #expect(snap.cycleDaily.reduce(0) { $0 + $1.work } == cycle.work)
+        #expect(snap.cycleDaily.reduce(0) { $0 + $1.total } == cycle.total)
+        #expect(abs(snap.cycleDaily.reduce(0) { $0 + $1.usd } - cycle.usd) < 1e-9)
+        let rows = snap.projects.rows
+        #expect(snap.projects.window == "cycle")
+        #expect(rows.count >= 4)
+        #expect(rows.reduce(0) { $0 + $1.work } == cycle.work)
+        #expect(rows.reduce(0) { $0 + $1.total } == cycle.total)
+        #expect(abs(rows.reduce(0) { $0 + $1.usd } - cycle.usd) < 1e-9)
+        // The subdirectory turn is Alpha's, not a project of its own.
+        #expect(Set(rows.map(\.name)).isSuperset(of: ["Alpha", "Beta", "Gamma", "—"]))
+        #expect(!rows.contains { $0.name == "deep" })
+    }
+
+    @Test func noProjectNameOrStringInTheFileIsAPath() throws {
+        let snap = projectStore().liveSnapshot(now: Self.now)
+        #expect(snap.projects.rows.allSatisfy { !$0.name.contains("/") && !$0.name.isEmpty })
+        var strings: [String] = []
+        func walk(_ v: Any) {
+            if let s = v as? String { strings.append(s) }
+            else if let a = v as? [Any] { a.forEach(walk) }
+            else if let d = v as? [String: Any] { d.forEach { strings.append($0.key); walk($0.value) } }
+        }
+        walk(try JSONSerialization.jsonObject(with: snap.encoded()))
+        #expect(!strings.isEmpty)
+        for s in strings {
+            #expect(!s.hasPrefix("/") && !s.contains("claudepet-tester"), "path in the file: \(s)")
+        }
+    }
+
+    @Test func statsIsNullWithoutACache() {
+        #expect(store().liveSnapshot(now: Self.now).stats == nil)
+    }
+
+    /// `/stats` days are UTC dates from integer arithmetic. The store's own calendar here is Buddhist
+    /// in UTC+7, where the same instants read as year 2569 and the late-UTC turns as the next day.
+    @Test func statsDaysAreUTCGregorianWhateverTheStoresCalendar() throws {
+        let path = writeStats()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = TimeZone(identifier: "Asia/Bangkok")!
+        #expect(buddhist.component(.year, from: Self.now) == 2569)
+        let s = store {
+            $0.statsCachePath = path
+            $0.calendar = buddhist
+        }
+        let stats = try #require(s.liveSnapshot(now: Self.now).stats)
+
+        let today = StatsDay.index(of: Self.now)
+        #expect(StatsDay.index(year: 2025, month: 11, day: 15) == today - 370)
+        #expect(stats.heatmap.map(\.date) == ["2025-11-15", "2026-11-01", "2026-11-18", "2026-11-19", "2026-11-20"])
+        #expect(stats.heatmap.map(\.count) == [90, 120, 900, 220, 80])
+        #expect(stats.heatmap.count <= LiveSnapshot.Stats.heatmapDays)
+        #expect(stats.heatmap.allSatisfy { (1...4).contains($0.level) })
+        // Quartiles over the whole history, the dropped days included.
+        let snapshot = try #require(s.stats)
+        for h in stats.heatmap {
+            let c = h.date.split(separator: "-").map { Int($0)! }
+            #expect(h.level == snapshot.activityLevel(StatsDay.index(year: c[0], month: c[1], day: c[2])))
+        }
+        #expect(stats.mostActiveDay == "2026-11-18")
+        for d in stats.heatmap.map(\.date) + [stats.mostActiveDay!] {
+            #expect(d.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil, "\(d)")
+            #expect(d.hasPrefix("2025-") || d.hasPrefix("2026-"), "not a Gregorian year: \(d)")
+        }
+        #expect(stats.currentStreak == 3)
+        #expect(stats.sessions == 42 && stats.messages == 1530)
+        #expect(stats.longestSession == .init(durationSeconds: 7384, messages: 321,
+                                              startedAt: snapshot.longestSession.map { Int($0.start.timeIntervalSince1970) }!))
+        #expect(stats.favouriteModel == "claude-sonnet-4-6")   // most tokens including cache
+        #expect(stats.models.first?.model == "claude-opus-4-8")  // ranked by work tokens
+        #expect(stats.models.first?.totalTokens == 220_000 + 890_000 + 19_000_000 + 420_000)
+    }
+
+    /// No burn rate, countdown or age anywhere: 90 seconds inside one hour move nothing but the two
+    /// clock fields. Shown failing once with a burn rate added to the 5h caption.
+    @Test func theRichStoreIsByteStableInsideAnHour() throws {
+        let (s, done) = goldenStore(); defer { done() }
+        let a = s.liveSnapshot(now: Self.now, device: .fair)
+        let b = s.liveSnapshot(now: Self.now.addingTimeInterval(90), device: .fair)
+        #expect(a.stats != nil && !a.projects.rows.isEmpty && a.fiveHour.caption.blockStartedAt != nil)
+        #expect(try a.contentBytes() == b.contentBytes())
+    }
+
+    @Test func deviceStateIsInTheContent() throws {
+        let s = store()
+        let fair = try s.liveSnapshot(now: Self.now, device: .fair).contentBytes()
+        #expect(try s.liveSnapshot(now: Self.now, device: .serious).contentBytes() != fair)
+        #expect(try s.liveSnapshot(now: Self.now, device: .fair).contentBytes() == fair)
+        #expect(s.liveSnapshot(now: Self.now, device: .critical).device == "critical")
+        #expect(s.liveSnapshot(now: Self.now, device: .nominal).device == "nominal")
     }
 }

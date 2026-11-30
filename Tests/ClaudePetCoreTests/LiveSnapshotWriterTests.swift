@@ -11,17 +11,34 @@ import Foundation
     /// Only the two clock fields follow `now`; the content is pinned to `t0`.
     private func snapshot(at now: Date, fraction: Double = 0.4) -> LiveSnapshot {
         let epoch = Int(t0.timeIntervalSince1970)
+        let caption = LiveSnapshot.Caption(unit: .tokens, weighted: true, value: 1, budget: nil,
+                                           remaining: nil, usedWork: 1, usedTotal: 2, usedUSD: 1,
+                                           blockStartedAt: nil)
+        let zero = LiveSnapshot.Amount(work: 0, total: 0, usd: 0)
+        let fiveHour = LiveSnapshot.Gauge(fraction: fraction, resetsAt: epoch + 7200, source: .server,
+                                          asOf: epoch - 60, caption: caption)
+        let weekly = LiveSnapshot.Gauge(fraction: 0.2, resetsAt: epoch + 86_400, source: .plan,
+                                        asOf: nil, caption: caption)
         return LiveSnapshot(
             version: LiveSnapshot.currentVersion, generatedAt: Int(now.timeIntervalSince1970),
             validUntil: Int(now.timeIntervalSince1970) + 3600,
-            fiveHour: .init(fraction: fraction, resetsAt: epoch + 7200, source: .server, asOf: epoch - 60),
-            weekly: .init(fraction: 0.2, resetsAt: epoch + 86_400, source: .plan, asOf: nil),
+            fiveHour: fiveHour, weekly: weekly,
             today: .init(workTokens: 1, totalTokens: 2, tokenBasis: .total,
                          countRepeatedLogLines: false, includeSubagents: true),
             cost: .init(todayUSD: 1, weekUSD: 2, cycleUSD: 3, cycleStart: nil, cycleResetsAt: nil),
             codex: [],
             mascot: .init(emotion: "content", ground: "lush", weather: "sunny",
-                          grid: [[0]], sky: nil, palette: [:]))
+                          grid: [[0]], sky: nil, palette: [:]),
+            todayByModel: [],
+            pace: .init(avgWork: 0, avgTotal: 0, avgUSD: 0, baselineDays: 30),
+            periods: .init(week: zero, calendarWeek: zero, cycle: zero),
+            days7: [], hours24: [],
+            account: .init(plan: "—", monthlyPriceUSD: 0, creditSpentUSD: 0, creditLimitUSD: 0,
+                           creditBalanceUSD: 0),
+            subagents: .init(subWork: 0, subTotal: 0, avgSubWork: 0, avgSubTotal: 0, avgSubUSD: 0),
+            cycleDaily: [],
+            projects: .init(window: "cycle", rows: []),
+            stats: nil, device: nil)
     }
 
     /// A directory that doesn't exist yet, so the first write must create it.

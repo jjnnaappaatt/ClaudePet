@@ -66,7 +66,9 @@ final class DeviceMonitor {
         }
     }
 
-    private static func pressure() -> ThermalPressure {
+    /// Read fresh on each call rather than from `reading`, so the live snapshot gets the state
+    /// whether or not the monitor has started sampling.
+    nonisolated static func pressure() -> ThermalPressure {
         switch ProcessInfo.processInfo.thermalState {
         case .nominal: return .nominal
         case .fair: return .fair

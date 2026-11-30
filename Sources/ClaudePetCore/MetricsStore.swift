@@ -924,7 +924,7 @@ public final class MetricsStore {
     /// not "the last N days, some of which were empty". It also means the work and subagent
     /// baselines legitimately span different dates: on real data 07-01…08-01 against 06-28…07-31,
     /// because a day with no delegated turns must not use up a subagent slot.
-    private func priorDayValues(_ pick: (DayTotal) -> Double,
+    func priorDayValues(_ pick: (DayTotal) -> Double,
                                 now: Date, calendar: Calendar) -> [Double] {
         allTimeDaily
             .filter { !calendar.isDate($0.date, inSameDayAs: now) }
