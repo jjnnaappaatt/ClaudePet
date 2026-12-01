@@ -749,13 +749,19 @@ import Foundation
         }
     }
 
+    /// The writer skips the rewrite when the bytes match, so one scene must always encode to the same
+    /// bytes. Pinned rather than encoded twice: two encodes in one process share a dictionary seed and
+    /// agree even when key order isn't fixed. Shown failing once with `.sortedKeys` dropped (a new hash
+    /// every run). Re-pin only for a deliberate change to the block.
     @Test func animationIsByteStablePerSceneAndMovesOnlyWithIt() throws {
         func bytes(_ e: MascotEmotion, _ g: GroundCondition, _ w: WeatherCondition?) throws -> Data {
             let enc = JSONEncoder()
-            enc.outputFormatting = [.sortedKeys]
+            enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]   // as `LiveSnapshot.encoded()`
             return try enc.encode(LiveSnapshot.animation(emotion: e, ground: g, weather: w))
         }
-        #expect(try bytes(.happy, .lush, .sunny) == bytes(.happy, .lush, .sunny))
+        var fnv = FNV1a()
+        fnv.add(try bytes(.happy, .lush, .sunny))
+        #expect(fnv.h == 0x1374_c3b5_75d9_d430, "0x\(String(fnv.h, radix: 16))")
         #expect(try bytes(.happy, .lush, .sunny) != bytes(.neutral, .lush, .sunny))
         #expect(try bytes(.happy, .lush, .sunny) != bytes(.happy, .dry, .sunny))
         #expect(try bytes(.happy, .lush, .sunny) != bytes(.happy, .lush, nil))

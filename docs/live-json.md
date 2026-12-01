@@ -83,8 +83,8 @@ Epochs are integer seconds since 1970 UTC, rounded down. Fractions are 0…1.
 | `projects` | Projects | — | This billing cycle split by project. |
 | `stats` | Stats or null | — | Claude Code's `/stats` figures. Null when there is no `/stats` cache. |
 | `device` | string or null | — | The Mac's coarse thermal state: `nominal`, `fair`, `serious` or `critical`, as the widget header shows it. Null when the writer had no reading. |
-| `deviceTempC` | integer or null | °C | The header's temperature: the hottest SoC die sensor, rounded to whole degrees exactly as the header prints it ("71°C"). Null when the Mac's sensors can't be read (the header then shows the state alone) or there is no reading. |
-| `deviceCPUPercent` | number or null | % of one core | ClaudePet's **own** CPU use over the last 15 s sample, not the Mac's: 100 is one full core and it can exceed 100. Unrounded; print it as the header does: `CPU <1%` when above 0 and below 1, else `CPU ` + the value rounded to a whole number + `%`. Null before the first two samples or with no reading. |
+| `deviceTempC` | integer or null | °C | The header's temperature: the hottest reading of the first sensor tier that has one — die sensors (`tdie`), else package/device (`tdev`), else anything named like a CPU, SoC or GPU sensor — ignoring readings outside 10–130 °C, rounded to whole degrees exactly as the header prints it ("71°C"). Null when the Mac's sensors can't be read (the header then shows the state alone) or there is no reading. |
+| `deviceCPUPercent` | number or null | % of one core | ClaudePet's **own** CPU use over the last sample, taken every 15–20 s (a 15 s timer with 5 s tolerance), not the Mac's: 100 is one full core and it can exceed 100. Unrounded; print it as the header does: `CPU <1%` when above 0 and below 1, else `CPU ` + the value rounded to a whole number + `%`. Null before the first two samples or with no reading. |
 
 Token figures in the blocks below come in pairs: `work` (input + output, cache excluded) and
 `total` (cache reads and writes included). Show the one `today.tokenBasis` names. USD figures are
@@ -181,7 +181,7 @@ continue from where it stopped rather than catching up.
 
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
-| `fps` | number | frames/s | The widget's draw rate: 15. The frames below are timed in seconds, so this is how often to redraw, not how long a frame lasts. 15 keeps the fastest rain under one row per frame; slower and drops skip rows. |
+| `fps` | number | frames/s | The widget's draw rate: 15. The frames below are timed in seconds, so this is how often to redraw, not how long a frame lasts. At 15 the fastest rain (`WeatherEngine.maxRainRowsPerSecond`, 13.8 rows/s) moves under one row per frame; at `lowPowerFps` it moves up to 2.3 rows a frame, so drops skip rows there, as they do in the widget. |
 | `lowPowerFps` | number | frames/s | The draw rate under Low Power Mode: 6. |
 | `maxStepSeconds` | number | s | Clamp each redraw's elapsed time to this (0.5), for the pet and the sky, so a stalled or resumed view doesn't fast-forward. |
 | `frames` | array of 16×16 arrays | palette index | Distinct pet-over-ground frames, on `grid`'s lattice and palette. Frame 0 is `grid`. |
