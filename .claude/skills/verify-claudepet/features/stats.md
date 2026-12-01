@@ -22,5 +22,5 @@ Preconditions: `$S doctor` prints OK, and `~/.claude/stats-cache.json` exists.
 ## Gotchas
 
 - Days are **UTC**. Pass the date as `YYYY-MM-DD` in UTC, not in local time and never in the Buddhist calendar year.
-- To validate against Claude Code itself, follow CLAUDE.md's "Re-validate after a Claude Code update": copy the cache, open `/stats`, and compare. That needs a terminal, so this map can't do it headlessly.
+- To validate against Claude Code itself, follow "Re-validate after a Claude Code update" in `docs/architecture/stats.md`: copy the cache, open `/stats`, and compare. That needs a terminal, so this map can't do it headlessly.
 - `/stats` doesn't dedup, so its figures legitimately differ from the rest of the dashboard.
