@@ -11,6 +11,11 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   scene) for the jjstack `claudepet` pane to draw. It is the one file ClaudePet writes: atomically,
   only when something changed or every 5 minutes for liveness, and never from `swift test` or a
   `CLAUDEPET_*` render. Contract: `docs/live-json.md`.
+- **The live snapshot carries the widget and dashboard.** live.json gains, still under version 1,
+  the gauge captions, today by model, daily pace, week/cycle totals, the 7-day and 24-hour series,
+  billing, subagents, the cycle calendar, this cycle's projects (folder names only, never a path),
+  the `/stats` block and the Mac's coarse thermal state, so the Desktop pane can draw what the
+  widget and dashboard show. Every block is always written, `null` or `[]` when empty.
 
 ### Fixed
 - **A budget you type no longer reads as calibrated.** Editing a Custom session or weekly budget

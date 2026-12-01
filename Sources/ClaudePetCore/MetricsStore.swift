@@ -933,6 +933,14 @@ public final class MetricsStore {
             .suffix(Self.dailyBaselineDays)
     }
 
+    /// The mean of `priorDayValues`, 0 with no history. The daily and subagent averages are this
+    /// over one unit; live.json takes it per field so both token bases ride in one file.
+    func priorDayMean(_ pick: (DayTotal) -> Double, now: Date, calendar: Calendar) -> Double {
+        let priors = priorDayValues(pick, now: now, calendar: calendar)
+        guard !priors.isEmpty else { return 0 }
+        return priors.reduce(0, +) / Double(priors.count)
+    }
+
     /// Is this the `weekDaily` bucket holding `now` — i.e. the "today" bar?
     ///
     /// Matches on WEEKDAY, not on the date: the buckets are the seven weekday slots of the weekly
@@ -971,9 +979,7 @@ public final class MetricsStore {
     /// average…" while the figure above it was perfectly correct — reported live, several times a
     /// month. A lifetime series has no such cliff.
     public func dailyAverage(unit: BudgetUnit, now: Date = Date(), calendar: Calendar = .current) -> Double {
-        let priors = priorDayValues({ dayValue($0, unit: unit) }, now: now, calendar: calendar)
-        guard !priors.isEmpty else { return 0 }
-        return priors.reduce(0, +) / Double(priors.count)
+        priorDayMean({ dayValue($0, unit: unit) }, now: now, calendar: calendar)
     }
 
     /// Bar fill: a usual day fills the bar, so the fill IS "today as a share of a usual day" and
@@ -1024,9 +1030,7 @@ public final class MetricsStore {
     /// OWN active days, so a day that ran turns and delegated none of them doesn't use up a slot.
     public func subagentDailyAverage(unit: BudgetUnit, now: Date = Date(),
                                      calendar: Calendar = .current) -> Double {
-        let priors = priorDayValues({ daySidechainValue($0, unit: unit) }, now: now, calendar: calendar)
-        guard !priors.isEmpty else { return 0 }
-        return priors.reduce(0, +) / Double(priors.count)
+        priorDayMean({ daySidechainValue($0, unit: unit) }, now: now, calendar: calendar)
     }
 
     /// Same fix as `dailyTodayValue`, same reason: `calendarWeekDaily`, not `weekDaily`.

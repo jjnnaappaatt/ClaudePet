@@ -6,7 +6,7 @@ public enum GaugeSource: String, Codable, Sendable, CaseIterable {
     case server, fitted, anchor, plan, custom
 }
 
-/// The **live snapshot**: what the widget shows, published to `~/.claude/claudepet/live.json` for
+/// The **live snapshot**: what the widget and dashboard show, published to `~/.claude/claudepet/live.json` for
 /// the Claude Desktop pane. docs/live-json.md is the contract; `Fixtures/live.json` pins it.
 ///
 /// Absolute epochs only — no countdowns, no "synced 2m ago" — so the bytes stay identical between
@@ -27,12 +27,53 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
     public var codex: [CodexWindow]
     public var mascot: Mascot
 
+    // The blocks below were added under version 1 (spec #25): a new writer always writes every one,
+    // `null` or `[]` when empty, so a reader can take an absent block to mean an older writer.
+    public var todayByModel: [ModelRow]
+    public var pace: Pace
+    public var periods: Periods
+    public var days7: [Day]
+    public var hours24: [Hour]
+    public var account: Account
+    public var subagents: Subagents
+    public var cycleDaily: [Day]
+    public var projects: Projects
+    public var stats: Stats?
+    /// The Mac's coarse thermal state, lowercased `ThermalPressure.label`. Injected by the app
+    /// target: Core has no access to it. No °C or CPU%, which change every sample.
+    public var device: String?
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(generatedAt, forKey: .generatedAt)
+        try c.encode(validUntil, forKey: .validUntil)
+        try c.encode(fiveHour, forKey: .fiveHour)
+        try c.encode(weekly, forKey: .weekly)
+        try c.encode(today, forKey: .today)
+        try c.encode(cost, forKey: .cost)
+        try c.encode(codex, forKey: .codex)
+        try c.encode(mascot, forKey: .mascot)
+        try c.encode(todayByModel, forKey: .todayByModel)
+        try c.encode(pace, forKey: .pace)
+        try c.encode(periods, forKey: .periods)
+        try c.encode(days7, forKey: .days7)
+        try c.encode(hours24, forKey: .hours24)
+        try c.encode(account, forKey: .account)
+        try c.encode(subagents, forKey: .subagents)
+        try c.encode(cycleDaily, forKey: .cycleDaily)
+        try c.encode(projects, forKey: .projects)
+        try c.encode(stats, forKey: .stats)
+        try c.encode(device, forKey: .device)
+    }
+
     public struct Gauge: Codable, Equatable, Sendable {
         public var fraction: Double
         public var resetsAt: Int?
         public var source: GaugeSource
         /// When Claude reported this % (the statusline cache's mtime); null unless `source` is server.
         public var asOf: Int?
+        public var caption: Caption
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -40,7 +81,227 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
             try c.encode(resetsAt, forKey: .resetsAt)
             try c.encode(source, forKey: .source)
             try c.encode(asOf, forKey: .asOf)
+            try c.encode(caption, forKey: .caption)
         }
+    }
+
+    /// What the gauge's caption prints. `value`/`budget`/`remaining` are in gauge units (weighted
+    /// tokens when `weighted`), the `used*` figures raw; the widget prints both. No burn rate: it
+    /// moves every tick, so the reader derives it from `blockStartedAt`.
+    public struct Caption: Codable, Equatable, Sendable {
+        public var unit: BudgetUnit
+        public var weighted: Bool
+        public var value: Double
+        /// Null when the gauge is Claude's own % (`source == server`): there is no local denominator.
+        public var budget: Double?
+        public var remaining: Double?
+        public var usedWork: Int
+        public var usedTotal: Int
+        public var usedUSD: Double
+        /// The 5h session's first turn, which the widget's burn rate divides from. Always null on
+        /// the weekly gauge, which shows no burn.
+        public var blockStartedAt: Int?
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(unit, forKey: .unit)
+            try c.encode(weighted, forKey: .weighted)
+            try c.encode(value, forKey: .value)
+            try c.encode(budget, forKey: .budget)
+            try c.encode(remaining, forKey: .remaining)
+            try c.encode(usedWork, forKey: .usedWork)
+            try c.encode(usedTotal, forKey: .usedTotal)
+            try c.encode(usedUSD, forKey: .usedUSD)
+            try c.encode(blockStartedAt, forKey: .blockStartedAt)
+        }
+    }
+
+    public struct ModelRow: Codable, Equatable, Sendable {
+        public var family: String
+        public var workTokens: Int
+        public var totalTokens: Int
+        public var costUSD: Double
+        public var unpriced: Bool
+    }
+
+    /// The "/day avg" baselines over the last `baselineDays` prior active days; 0 with no history.
+    public struct Pace: Codable, Equatable, Sendable {
+        public var avgWork: Double
+        public var avgTotal: Double
+        public var avgUSD: Double
+        public var baselineDays: Int
+    }
+
+    public struct Amount: Codable, Equatable, Sendable {
+        public var work: Int
+        public var total: Int
+        public var usd: Double
+    }
+
+    /// `week` is the rate-limit window, `calendarWeek` Sunday to Sunday, `cycle` the billing cycle.
+    public struct Periods: Codable, Equatable, Sendable {
+        public var week: Amount
+        public var calendarWeek: Amount
+        public var cycle: Amount
+    }
+
+    /// One local calendar day. `date` is the epoch of its local midnight.
+    public struct Day: Codable, Equatable, Sendable {
+        public var date: Int
+        public var work: Int
+        public var total: Int
+        public var usd: Double
+        public var subWork: Int
+        public var subTotal: Int
+    }
+
+    public struct Hour: Codable, Equatable, Sendable {
+        public var hour: Int
+        public var work: Int
+        public var total: Int
+        public var usd: Double
+    }
+
+    public struct Account: Codable, Equatable, Sendable {
+        public var plan: String
+        public var monthlyPriceUSD: Double
+        public var creditSpentUSD: Double
+        public var creditLimitUSD: Double
+        public var creditBalanceUSD: Double
+    }
+
+    /// Today's subagent slice and its own baselines (which pick their own active days).
+    public struct Subagents: Codable, Equatable, Sendable {
+        public var subWork: Int
+        public var subTotal: Int
+        public var avgSubWork: Double
+        public var avgSubTotal: Double
+        public var avgSubUSD: Double
+    }
+
+    /// Every project row of `window`, so the rows sum to that window's total. `name` is the
+    /// folder's own name, never a path: the file is readable by any local process.
+    public struct Projects: Codable, Equatable, Sendable {
+        public var window: String
+        public var rows: [ProjectRow]
+    }
+
+    public struct ProjectRow: Codable, Equatable, Sendable {
+        public var name: String
+        public var work: Int
+        public var total: Int
+        public var usd: Double
+    }
+
+    /// `/stats` as Claude Code would print it now. Every day is a UTC `YYYY-MM-DD`, built from
+    /// `StatsDay` arithmetic and never a `Calendar` (docs/architecture/stats.md).
+    public struct Stats: Codable, Equatable, Sendable {
+        public var isLive: Bool
+        public var models: [StatsModel]
+        public var sessions: Int
+        public var messages: Int
+        public var activeDays: Int
+        public var totalDays: Int
+        public var currentStreak: Int
+        public var longestStreak: Int
+        public var longestSession: StatsSessionRow?
+        public var firstSessionAt: Int?
+        public var mostActiveDay: String?
+        public var peakHour: Int?
+        /// Raw model id, as in `models`.
+        public var favouriteModel: String?
+        /// Active days of the last `heatmapDays` UTC days, oldest first.
+        public var heatmap: [HeatDay]
+
+        /// 53 weeks: `/stats`' grid.
+        public static let heatmapDays = 371
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(isLive, forKey: .isLive)
+            try c.encode(models, forKey: .models)
+            try c.encode(sessions, forKey: .sessions)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(activeDays, forKey: .activeDays)
+            try c.encode(totalDays, forKey: .totalDays)
+            try c.encode(currentStreak, forKey: .currentStreak)
+            try c.encode(longestStreak, forKey: .longestStreak)
+            try c.encode(longestSession, forKey: .longestSession)
+            try c.encode(firstSessionAt, forKey: .firstSessionAt)
+            try c.encode(mostActiveDay, forKey: .mostActiveDay)
+            try c.encode(peakHour, forKey: .peakHour)
+            try c.encode(favouriteModel, forKey: .favouriteModel)
+            try c.encode(heatmap, forKey: .heatmap)
+        }
+    }
+
+    public struct StatsModel: Codable, Equatable, Sendable {
+        public var model: String
+        public var workTokens: Int
+        /// Cache included: the terminal `/stats` "Total tokens".
+        public var totalTokens: Int
+    }
+
+    public struct StatsSessionRow: Codable, Equatable, Sendable {
+        public var durationSeconds: Int
+        public var messages: Int
+        public var startedAt: Int
+    }
+
+    /// `["YYYY-MM-DD", count, level]`: a 3-element array, not an object, to keep a year of them small.
+    /// `level` is `/stats`' 1…4 shading, whose quartiles span the whole history, not this window.
+    public struct HeatDay: Codable, Equatable, Sendable {
+        public var date: String
+        public var count: Int
+        public var level: Int
+
+        public init(date: String, count: Int, level: Int) {
+            self.date = date
+            self.count = count
+            self.level = level
+        }
+
+        public init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            date = try c.decode(String.self)
+            count = try c.decode(Int.self)
+            level = try c.decode(Int.self)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.unkeyedContainer()
+            try c.encode(date)
+            try c.encode(count)
+            try c.encode(level)
+        }
+    }
+
+    /// `YYYY-MM-DD` of a `StatsDay` index — integer arithmetic only, so no calendar (Buddhist year
+    /// 2569) or time zone can reach it.
+    public static func utcDay(_ index: Int) -> String {
+        let c = StatsDay.components(index)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// The fixed name of a row whose project is a home folder (`/Users/<name>`, `/home/<name>`) or
+    /// the folder that holds the homes.
+    public static let homeProjectName = "~"
+
+    /// A folder name safe to publish: the last path component, "~" for a home folder, and "—" for
+    /// anything that is empty or still holds a separator (`/` itself).
+    ///
+    /// A session started in the home folder resolves to `/Users/<name>`, whose last component is the
+    /// account name — so the last component alone would write the username into a file any local
+    /// process can read. The home is recognised by its path shape rather than read from the machine,
+    /// so Core stays free of the environment and the label cannot depend on who runs it.
+    static func projectName(_ p: ProjectTotal) -> String {
+        let parts = p.path.split(separator: "/", omittingEmptySubsequences: true)
+        if p.path.hasPrefix("/"), (1...2).contains(parts.count),
+           ["users", "home"].contains(parts[0].lowercased()) {
+            return homeProjectName
+        }
+        let name = p.displayName
+        return name.isEmpty || name.contains("/") ? "—" : name
     }
 
     public struct Today: Codable, Equatable, Sendable {
@@ -137,15 +398,25 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
 private func epoch(_ d: Date) -> Int { Int(d.timeIntervalSince1970.rounded(.down)) }
 
 extension MetricsStore {
-    /// The snapshot of this store at `now`. Every gauge figure goes through the same `now`-taking
-    /// resolution the widget's own getters wrap, so a pinned clock pins the whole file.
-    public func liveSnapshot(now: Date) -> LiveSnapshot {
+    /// The snapshot of this store at `now`. Every figure goes through a `now`-taking resolution —
+    /// never a helper that reads `Date()` itself (`blockRemaining`, `weeklyRemaining`) — so a
+    /// pinned clock pins the whole file. `device` comes from the app target; Core can't read it.
+    public func liveSnapshot(now: Date, device: ThermalPressure? = nil) -> LiveSnapshot {
         func gauge(_ w: GaugeWindow) -> LiveSnapshot.Gauge {
             let source = gaugeSource(w, unit: budgetUnit, now: now)
             return .init(fraction: gaugeFraction(w, unit: budgetUnit, now: now),
                          resetsAt: resetDate(w, now: now).map(epoch),
                          source: source,
-                         asOf: source == .server ? serverUsage.map { epoch($0.asOf) } : nil)
+                         asOf: source == .server ? serverUsage.map { epoch($0.asOf) } : nil,
+                         caption: caption(w, source: source, now: now))
+        }
+        func mean(_ pick: (DayTotal) -> Double) -> Double { priorDayMean(pick, now: now, calendar: calendar) }
+        func amount(_ t: Totals) -> LiveSnapshot.Amount {
+            .init(work: t.workTokens, total: t.totalTokens, usd: t.costUSD)
+        }
+        func day(_ d: DayTotal) -> LiveSnapshot.Day {
+            .init(date: epoch(d.date), work: d.workTokens, total: d.totalTokens, usd: d.costUSD,
+                  subWork: d.sidechainWorkTokens, subTotal: d.sidechainTotalTokens)
         }
         let emotion = mascotEmotion(now: now)
         let ground = groundCondition(now: now)
@@ -171,7 +442,77 @@ extension MetricsStore {
                           grid: LiveSnapshot.grid(emotion: emotion, ground: ground),
                           sky: weatherEffectsEnabled ? WeatherEngine.staticFrame(for: weather) : nil,
                           palette: Dictionary(uniqueKeysWithValues:
-                              MascotPalette.hex.map { (String($0.key), $0.value) })))
+                              MascotPalette.hex.map { (String($0.key), $0.value) })),
+            todayByModel: todayByModel.map {
+                .init(family: $0.family.rawValue, workTokens: $0.workTokens,
+                      totalTokens: $0.totalTokens, costUSD: $0.costUSD, unpriced: $0.unpriced)
+            },
+            // Per field rather than per `tokenBasis`, from the same sample `dailyAverage` takes.
+            pace: .init(avgWork: mean { Double($0.workTokens) }, avgTotal: mean { Double($0.totalTokens) },
+                        avgUSD: dailyAverage(unit: .usd, now: now, calendar: calendar),
+                        baselineDays: MetricsStore.dailyBaselineDays),
+            periods: .init(week: amount(week), calendarWeek: amount(calendarWeek), cycle: amount(cycle)),
+            days7: calendarWeekDaily.map(day),
+            hours24: todayHourly.map {
+                .init(hour: $0.hour, work: $0.workTokens, total: $0.totalTokens, usd: $0.costUSD)
+            },
+            account: .init(plan: plan.displayName, monthlyPriceUSD: monthlyPrice,
+                           creditSpentUSD: creditSpent, creditLimitUSD: creditLimit,
+                           creditBalanceUSD: creditBalance),
+            subagents: .init(subWork: today.sidechainWorkTokens, subTotal: today.sidechainTotalTokens,
+                             avgSubWork: mean { Double($0.sidechainWorkTokens) },
+                             avgSubTotal: mean { Double($0.sidechainTotalTokens) },
+                             avgSubUSD: subagentDailyAverage(unit: .usd, now: now, calendar: calendar)),
+            cycleDaily: cycleDaily.map(day),
+            // Every row, not the top 8: the rows must sum to `periods.cycle`.
+            projects: .init(window: "cycle", rows: cycleByProject.map {
+                .init(name: LiveSnapshot.projectName($0), work: $0.workTokens,
+                      total: $0.totalTokens, usd: $0.costUSD)
+            }),
+            stats: stats.map { liveStats($0, now: now) },
+            device: device.map { $0.label.lowercased() })
+    }
+
+    /// Each gauge's caption from its own window alone. The budget is resolved at `now`, so a fit
+    /// that has aged out by then is not the denominator, whatever the wall clock says.
+    private func caption(_ w: GaugeWindow, source: GaugeSource, now: Date) -> LiveSnapshot.Caption {
+        let unit = budgetUnit
+        let block = w == .block
+        let value = block ? blockValue(unit: unit) : weeklyValue(unit: unit)
+        let budget: Double? = source == .server ? nil
+            : (block ? blockBudget(unit: unit, now: now) : weeklyBudget(unit: unit, now: now))
+        let b = block ? activeBlock : nil
+        return .init(unit: unit, weighted: unit == .tokens && weightTokensByModel, value: value,
+                     budget: budget, remaining: budget.map { max(0, $0 - value) },
+                     usedWork: block ? (b?.workTokens ?? 0) : week.workTokens,
+                     usedTotal: block ? (b?.totalTokens ?? 0) : week.totalTokens,
+                     usedUSD: block ? (b?.costUSD ?? 0) : week.costUSD,
+                     blockStartedAt: b.map { epoch($0.actualStart) })
+    }
+
+    private func liveStats(_ s: StatsSnapshot, now: Date) -> LiveSnapshot.Stats {
+        let today = StatsDay.index(of: now)
+        let window = (today - LiveSnapshot.Stats.heatmapDays + 1)...today
+        let heatmap = s.dailyMessages
+            .filter { window.contains($0.key) && $0.value > 0 }
+            .sorted { $0.key < $1.key }
+            .map { LiveSnapshot.HeatDay(date: LiveSnapshot.utcDay($0.key), count: $0.value,
+                                        level: s.activityLevel($0.key)) }
+        return .init(
+            isLive: s.isLive,
+            models: s.models.map { .init(model: $0.model, workTokens: $0.workTokens, totalTokens: $0.allTokens) },
+            sessions: s.totalSessions, messages: s.totalMessages,
+            activeDays: s.activeDays, totalDays: s.totalDays,
+            currentStreak: s.currentStreak, longestStreak: s.longestStreak,
+            longestSession: s.longestSession.map {
+                .init(durationSeconds: Int($0.duration.rounded(.down)), messages: $0.messageCount,
+                      startedAt: epoch($0.start))
+            },
+            firstSessionAt: s.firstSessionDate.map(epoch),
+            mostActiveDay: s.mostActiveDay.flatMap { StatsDay.index(of: $0) }.map(LiveSnapshot.utcDay),
+            peakHour: s.peakHour,
+            favouriteModel: s.favouriteModel?.model,
+            heatmap: heatmap)
     }
 }
 

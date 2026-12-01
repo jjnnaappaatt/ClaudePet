@@ -242,7 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let publish = { [weak metrics] in
                 guard let m = metrics else { return }
                 let now = Date()
-                writer.publish(m.liveSnapshot(now: now), now: now)
+                // The thermal state is in the file, so a change to it rewrites the file on the next
+                // tick; at any other time the byte compare skips the write.
+                writer.publish(m.liveSnapshot(now: now, device: DeviceMonitor.pressure()), now: now)
             }
             metrics.onRecompute.append(publish)
             metrics.onTick.append(publish)          // the 5-minute liveness rewrite while idle
