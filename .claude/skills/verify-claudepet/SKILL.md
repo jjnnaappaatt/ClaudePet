@@ -70,7 +70,7 @@ stdout and stderr (`snapshot: wrote …`, `diag: …`) and `# exit: N`. The reci
 |---|---|
 | `CLAUDEPET_SNAPSHOT=@ART@/w.png` | widget PNG, sample data |
 | `CLAUDEPET_DASHBOARD=@ART@/d.png` + `CLAUDEPET_DASHSIZE=WxH` | dashboard PNG at an explicit size |
-| `CLAUDEPET_SETTINGS=@ART@/s.png` | Settings PNG |
+| `CLAUDEPET_SETTINGS=@ART@/s.png` | Settings PNG — always blank grey (grouped `Form`); proves nothing, see `features/settings.md` |
 | `CLAUDEPET_MASCOT=@ART@/m.png` | every mood, sky and ground frame |
 | `CLAUDEPET_REAL=1` | real `~/.claude` data instead of sample (with SNAPSHOT/DASHBOARD) |
 | `CLAUDEPET_LAYOUT`, `CLAUDEPET_SCALE`, `CLAUDEPET_BASIS`, `CLAUDEPET_UTIL`, `CLAUDEPET_CODEX`, `CLAUDEPET_DEVICE`, `CLAUDEPET_HANDLES`, `CLAUDEPET_NOLIVE` | force a state; see `docs/architecture/headless-verification.md` |
