@@ -12,6 +12,10 @@ import Foundation
     /// fixture's reset epochs are the same on every machine whatever its time zone.
     static let now = Date(timeIntervalSince1970: 1_795_176_420)
 
+    /// The header's reading the golden file carries: a °C that rounds, and a CPU % the reader must
+    /// print as "CPU 2%" itself.
+    static let fair = DeviceReading(celsius: 71.4, pressure: .fair, cpuPercent: 2.345)
+
     private func freshDefaults() -> UserDefaults {
         let name = "claudepet-test-\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!
@@ -335,7 +339,7 @@ import Foundation
     /// changed meaning, and update docs/live-json.md in the same change.
     @Test func matchesTheGoldenFixture() throws {
         let (s, done) = goldenStore(); defer { done() }
-        let snap = s.liveSnapshot(now: Self.now, device: .fair)
+        let snap = s.liveSnapshot(now: Self.now, device: Self.fair)
         #expect(snap.fiveHour.source == .server)
         #expect(snap.weekly.source == .plan)
         let bytes = try snap.encoded()
@@ -363,11 +367,12 @@ import Foundation
         s.recompute(now: Self.now)
         let obj = try object(s.liveSnapshot(now: Self.now))
         for key in ["todayByModel", "pace", "periods", "days7", "hours24", "account", "subagents",
-                    "cycleDaily", "projects", "stats", "device"] {
+                    "cycleDaily", "projects", "stats", "device", "deviceTempC", "deviceCPUPercent"] {
             #expect(obj.keys.contains(key), "\(key) missing")
         }
         #expect(obj["stats"] is NSNull)
         #expect(obj["device"] is NSNull)
+        #expect(obj["deviceTempC"] is NSNull && obj["deviceCPUPercent"] is NSNull)
         #expect(obj["todayByModel"] is [Any] && obj["cycleDaily"] is [Any] && obj["days7"] is [Any])
         let projects = try #require(obj["projects"] as? [String: Any])
         #expect(projects["window"] as? String == "cycle")
@@ -601,18 +606,237 @@ import Foundation
     /// clock fields. Shown failing once with a burn rate added to the 5h caption.
     @Test func theRichStoreIsByteStableInsideAnHour() throws {
         let (s, done) = goldenStore(); defer { done() }
-        let a = s.liveSnapshot(now: Self.now, device: .fair)
-        let b = s.liveSnapshot(now: Self.now.addingTimeInterval(90), device: .fair)
+        let a = s.liveSnapshot(now: Self.now, device: Self.fair)
+        let b = s.liveSnapshot(now: Self.now.addingTimeInterval(90), device: Self.fair)
         #expect(a.stats != nil && !a.projects.rows.isEmpty && a.fiveHour.caption.blockStartedAt != nil)
         #expect(try a.contentBytes() == b.contentBytes())
     }
 
     @Test func deviceStateIsInTheContent() throws {
         let s = store()
-        let fair = try s.liveSnapshot(now: Self.now, device: .fair).contentBytes()
-        #expect(try s.liveSnapshot(now: Self.now, device: .serious).contentBytes() != fair)
-        #expect(try s.liveSnapshot(now: Self.now, device: .fair).contentBytes() == fair)
-        #expect(s.liveSnapshot(now: Self.now, device: .critical).device == "critical")
-        #expect(s.liveSnapshot(now: Self.now, device: .nominal).device == "nominal")
+        func reading(_ p: ThermalPressure) -> DeviceReading { .init(celsius: 60, pressure: p, cpuPercent: 1) }
+        let fair = try s.liveSnapshot(now: Self.now, device: reading(.fair)).contentBytes()
+        #expect(try s.liveSnapshot(now: Self.now, device: reading(.serious)).contentBytes() != fair)
+        #expect(try s.liveSnapshot(now: Self.now, device: reading(.fair)).contentBytes() == fair)
+        #expect(s.liveSnapshot(now: Self.now, device: reading(.critical)).device == "critical")
+        #expect(s.liveSnapshot(now: Self.now, device: reading(.nominal)).device == "nominal")
+    }
+
+    /// °C as the header prints it (`Format.celsius` rounds), CPU raw so the reader can apply
+    /// `Format.cpu`'s "<1%" edge itself; each null on its own when the header has no figure.
+    /// Shown failing once with `deviceTempC` left unset by the builder.
+    @Test func deviceTempAndCPUAreTheHeadersReading() throws {
+        let s = store()
+        let full = s.liveSnapshot(now: Self.now, device: Self.fair)
+        #expect(full.device == "fair" && full.deviceTempC == 71 && full.deviceCPUPercent == 2.345)
+        #expect(Format.celsius(71.4) == "\(full.deviceTempC ?? -1)°C")
+        let noSensor = s.liveSnapshot(now: Self.now,
+                                      device: .init(celsius: nil, pressure: .serious, cpuPercent: 0.3))
+        #expect(noSensor.device == "serious" && noSensor.deviceTempC == nil && noSensor.deviceCPUPercent == 0.3)
+        let obj = try object(noSensor)
+        #expect(obj.keys.contains("deviceTempC") && obj["deviceTempC"] is NSNull)
+        let none = s.liveSnapshot(now: Self.now, device: nil)
+        #expect(none.device == nil && none.deviceTempC == nil && none.deviceCPUPercent == nil)
+    }
+
+    /// `CLAUDEPET_DEVICE`'s string is parsed into the same `DeviceReading` the header and the
+    /// writer read, so the verify hook's figures land in the file unchanged.
+    @Test func theVerifyDeviceOverrideLandsInTheFile() throws {
+        let fake = try #require(DeviceReading(fake: "71,fair,23"))
+        let snap = store().liveSnapshot(now: Self.now, device: fake)
+        #expect(snap.device == "fair" && snap.deviceTempC == 71 && snap.deviceCPUPercent == 23)
+        let noSensor = try #require(DeviceReading(fake: "none,serious,3"))
+        #expect(store().liveSnapshot(now: Self.now, device: noSensor).deviceTempC == nil)
+    }
+
+    /// A new CPU figure alone is new content, so the writer rewrites for it (ADR 0003).
+    @Test func aCPUChangeAloneIsNewContent() throws {
+        let s = store()
+        func bytes(_ cpu: Double) throws -> Data {
+            try s.liveSnapshot(now: Self.now, device: .init(celsius: 60, pressure: .fair, cpuPercent: cpu))
+                .contentBytes()
+        }
+        #expect(try bytes(1.2) != bytes(1.3))
+    }
+
+    // MARK: - Animation
+
+    /// What the widget shows: the engine's pet frame drawn over `GroundView`'s matrix.
+    private func widgetFrame(_ pet: [[UInt8]], _ ground: GroundCondition) -> [[UInt8]] {
+        let soil = GroundArt.matrix(for: ground)
+        return zip(pet, soil).map { p, g in zip(p, g).map { $0 != 0 ? $0 : $1 } }
+    }
+
+    /// Every mood: frame 0 is the resting `grid`, each published state replays `MascotMachine`'s own
+    /// frames and timing, `next` is its table, and no frame is listed twice.
+    @Test func animationStatesAreTheMachinesFramesAndTiming() throws {
+        let machine = MascotMachine()
+        for emotion in MascotEmotion.allCases {
+            let a = LiveSnapshot.animation(emotion: emotion, ground: .dry, weather: nil)
+            #expect(a.frames[0] == LiveSnapshot.grid(emotion: emotion, ground: .dry))
+            #expect(Set(a.frames.map { $0.flatMap { $0 } }).count == a.frames.count, "\(emotion) repeats a frame")
+            let table = MascotMachine.nextStateTable(for: emotion)
+            #expect(a.next.map(\.state) == table.map(\.state.rawValue))
+            #expect(a.next.map(\.below) == table.map(\.below))
+            #expect(a.next.last?.below == 1)
+            #expect(Set(a.states.keys) == Set(MascotState.allCases.map(\.rawValue)))
+            for (name, state) in a.states {
+                let s = try #require(MascotState(rawValue: name))
+                #expect(state.seconds == machine.frameDuration(for: s))
+                #expect(state.frames.map { a.frames[$0] }
+                        == machine.frames(for: s, emotion: emotion).map { widgetFrame($0, .dry) })
+            }
+            #expect(a.fps == AnimationRate.standard && a.lowPowerFps == AnimationRate.lowPower)
+            #expect(a.maxStepSeconds == AnimationRate.maxStep)
+        }
+    }
+
+    /// The published odds are the ones the engine rolls against: 2,000 picks per mood, read off
+    /// `next` with the engine's RNG, name the state `nextState` picks every time. Shown failing once
+    /// with `nextState` given a threshold of its own for one mood.
+    @Test func nextIsTheTableTheEngineRollsAgainst() {
+        for emotion in MascotEmotion.allCases {
+            let next = LiveSnapshot.animation(emotion: emotion, ground: .lush, weather: nil).next
+            var machine = MascotMachine(seed: 42)
+            var rng = SeededRNG(seed: 42)
+            for i in 0..<2_000 {
+                let roll = Double(rng.next() % 1000) / 1000
+                let read = next.first { roll < $0.below }?.state
+                let picked = machine.nextState(for: emotion).rawValue
+                #expect(read == picked, "\(emotion) pick \(i)")
+                if read != picked { break }
+            }
+        }
+    }
+
+    /// A reader that plays the published data with the engine's RNG (xorshift64, seed 0xC1A0DE,
+    /// `roll = next % 1000 / 1000`) shows the widget's exact frame at every step, through mood
+    /// changes and stalls. Shown failing once with one state's published timing off the machine's.
+    @Test func aReaderPlayingTheAnimationMatchesTheEngineFrameForFrame() throws {
+        let engine = MascotEngine()
+        var rng = SeededRNG(seed: 0xC1A0_DE)
+        var state = "sit", index = 0, acc = 0.0
+        var t = Date(timeIntervalSince1970: 1_000)
+        engine.advance(to: t)
+        let moods: [MascotEmotion] = [.neutral, .happy, .worried, .content, .sleeping, .celebrating]
+        for (n, emotion) in moods.enumerated() {
+            let a = LiveSnapshot.animation(emotion: emotion, ground: .lush, weather: nil)
+            engine.setEmotion(emotion)
+            // A mood change keeps the state and clamps the frame into its new sequence.
+            index = min(index, try #require(a.states[state]).frames.count - 1)
+            for step in 0..<400 {
+                // A stall now and then exercises the clamp. The step is read back off the clock, as
+                // the engine reads it, so both sides add the very same doubles.
+                let next = t + (step % 50 == 49 ? 0.9 : 1.0 / 15)
+                let dt = next.timeIntervalSince(t)
+                t = next
+                engine.advance(to: t)
+                acc += min(dt, a.maxStepSeconds)
+                while acc >= a.states[state]!.seconds {
+                    acc -= a.states[state]!.seconds
+                    index += 1
+                    if index >= a.states[state]!.frames.count {
+                        let roll = Double(rng.next() % 1000) / 1000
+                        state = try #require(a.next.first { roll < $0.below }).state
+                        index = 0
+                    }
+                }
+                let shown = a.frames[a.states[state]!.frames[index]]
+                let widget = widgetFrame(engine.currentFrame, .lush)
+                #expect(shown == widget, "mood \(n) step \(step)")
+                if shown != widget { return }
+            }
+        }
+    }
+
+    /// The writer skips the rewrite when the bytes match, so one scene must always encode to the same
+    /// bytes. Pinned rather than encoded twice: two encodes in one process share a dictionary seed and
+    /// agree even when key order isn't fixed. Shown failing once with `.sortedKeys` dropped (a new hash
+    /// every run). Re-pin only for a deliberate change to the block.
+    @Test func animationIsByteStablePerSceneAndMovesOnlyWithIt() throws {
+        func bytes(_ e: MascotEmotion, _ g: GroundCondition, _ w: WeatherCondition?) throws -> Data {
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]   // as `LiveSnapshot.encoded()`
+            return try enc.encode(LiveSnapshot.animation(emotion: e, ground: g, weather: w))
+        }
+        var fnv = FNV1a()
+        fnv.add(try bytes(.happy, .lush, .sunny))
+        #expect(fnv.h == 0x1374_c3b5_75d9_d430, "0x\(String(fnv.h, radix: 16))")
+        #expect(try bytes(.happy, .lush, .sunny) != bytes(.neutral, .lush, .sunny))
+        #expect(try bytes(.happy, .lush, .sunny) != bytes(.happy, .dry, .sunny))
+        #expect(try bytes(.happy, .lush, .sunny) != bytes(.happy, .lush, nil))
+    }
+
+    @Test func animationSkyIsTheEnginesMotionOrNullWhenWeatherIsOff() throws {
+        let on = store().liveSnapshot(now: Self.now)
+        let weather = try #require(WeatherCondition(rawValue: on.mascot.weather))
+        #expect(on.mascot.animation.sky == .init(motion: WeatherEngine.motion(for: weather),
+                                                 sprites: WeatherEngine.sprites))
+        let off = store { $0.weatherEffectsEnabled = false }.liveSnapshot(now: Self.now)
+        #expect(off.mascot.animation.sky == nil)
+        let anim = try #require((object(off)["mascot"] as? [String: Any])?["animation"] as? [String: Any])
+        #expect(anim.keys.contains("sky") && anim["sky"] is NSNull)
+    }
+
+    /// For every sky without rain or lightning (those are random, so only their parameters can be
+    /// shared), a reader drawing the published motion and sprites reproduces the engine's frame
+    /// exactly as clouds drift and wrap and the sun twinkles. Shown failing once with the engine's
+    /// wrap edge moved off `sprites.wrapMargin`.
+    @Test func aReaderDrawingTheSkyMatchesTheEngineWithoutRain() {
+        let sp = WeatherEngine.sprites
+        let rows = WeatherEngine.rows, cols = WeatherEngine.cols
+        for condition in WeatherCondition.allCases {
+            let m = WeatherEngine.motion(for: condition)
+            guard m.rain == nil, m.lightning == nil else { continue }
+            let engine = WeatherEngine(seed: 9)
+            engine.setCondition(condition)
+            var t = Date(timeIntervalSince1970: 1_000)
+            engine.advance(to: t)
+            var xs = m.clouds.map(\.x), phase = 0.0
+            for step in 0..<1_500 {                       // 100 s: every cloud wraps at least once
+                let next = t + 1.0 / 15
+                let dt = next.timeIntervalSince(t)        // the engine's own step, to the last bit
+                t = next
+                engine.advance(to: t)
+                phase += dt
+                for i in xs.indices {
+                    xs[i] += m.clouds[i].vx * dt
+                    if xs[i] > Double(cols) + sp.wrapMargin { xs[i] = -sp.wrapMargin }
+                    if xs[i] < -sp.wrapMargin { xs[i] = Double(cols) + sp.wrapMargin }
+                }
+                var g = [[UInt8]](repeating: [UInt8](repeating: 0, count: cols), count: rows)
+                func plot(_ r: Int, _ c: Int, _ v: UInt8) {
+                    if (0..<rows).contains(r), (0..<cols).contains(c) { g[r][c] = v }
+                }
+                if m.sun {
+                    sp.sun.forEach { plot($0[0], $0[1], sp.inkSun) }
+                    if let rate = m.raysPerSecond, Int(phase * rate) % 2 == 0 {
+                        sp.rays.forEach { plot($0[0], $0[1], sp.inkSun) }
+                    }
+                }
+                for (i, c) in m.clouds.enumerated() {
+                    let r = Int(c.y.rounded(.down)), col = Int(xs[i].rounded(.down))
+                    let ink = c.dark ? sp.inkCloudDark : sp.inkCloudLight
+                    (sp.cloud + (c.big ? sp.cloudBig : [])).forEach { plot(r + $0[0], col + $0[1], ink) }
+                }
+                #expect(g == engine.currentFrame, "\(condition) step \(step)")
+                if g != engine.currentFrame { break }
+            }
+        }
+    }
+
+    /// Rain and lightning can't be matched drop for drop, but the engine runs on exactly the
+    /// published drop count and flashes only where the motion has lightning.
+    @Test func rainAndLightningFollowThePublishedMotion() {
+        for condition in WeatherCondition.allCases {
+            let m = WeatherEngine.motion(for: condition)
+            let engine = WeatherEngine(seed: 5)
+            engine.setCondition(condition)
+            #expect(engine.debugRainCount == (m.rain?.drops ?? 0), "\(condition)")
+            var t = Date(timeIntervalSince1970: 1_000)
+            engine.advance(to: t)
+            for _ in 0..<(15 * 12) { t += 1.0 / 15; engine.advance(to: t) }
+            #expect((engine.debugFlashCount > 0) == (m.lightning != nil), "\(condition)")
+        }
     }
 }

@@ -9,7 +9,8 @@ import Foundation
     private let t0 = Date(timeIntervalSince1970: 1_795_176_420)
 
     /// Only the two clock fields follow `now`; the content is pinned to `t0`.
-    private func snapshot(at now: Date, fraction: Double = 0.4, device: String? = nil) -> LiveSnapshot {
+    private func snapshot(at now: Date, fraction: Double = 0.4, device: String? = nil,
+                          cpu: Double? = nil) -> LiveSnapshot {
         let epoch = Int(t0.timeIntervalSince1970)
         let caption = LiveSnapshot.Caption(unit: .tokens, weighted: true, value: 1, budget: nil,
                                            remaining: nil, usedWork: 1, usedTotal: 2, usedUSD: 1,
@@ -28,7 +29,8 @@ import Foundation
             cost: .init(todayUSD: 1, weekUSD: 2, cycleUSD: 3, cycleStart: nil, cycleResetsAt: nil),
             codex: [],
             mascot: .init(emotion: "content", ground: "lush", weather: "sunny",
-                          grid: [[0]], sky: nil, palette: [:]),
+                          grid: [[0]], sky: nil, palette: [:],
+                          animation: LiveSnapshot.animation(emotion: .content, ground: .lush, weather: .sunny)),
             todayByModel: [],
             pace: .init(avgWork: 0, avgTotal: 0, avgUSD: 0, baselineDays: 30),
             periods: .init(week: zero, calendarWeek: zero, cycle: zero),
@@ -38,7 +40,7 @@ import Foundation
             subagents: .init(subWork: 0, subTotal: 0, avgSubWork: 0, avgSubTotal: 0, avgSubUSD: 0),
             cycleDaily: [],
             projects: .init(window: "cycle", rows: []),
-            stats: nil, device: device)
+            stats: nil, device: device, deviceTempC: device == nil ? nil : 60, deviceCPUPercent: cpu)
     }
 
     /// The thermal state is sampled on every tick, but only a change of state is a change of content:
@@ -50,6 +52,19 @@ import Foundation
         #expect(w.publish(snapshot(at: t0, device: "fair"), now: t0))
         #expect(!w.publish(snapshot(at: t0.addingTimeInterval(30), device: "fair"), now: t0.addingTimeInterval(30)))
         #expect(w.publish(snapshot(at: t0.addingTimeInterval(60), device: "serious"), now: t0.addingTimeInterval(60)))
+        #expect(w.writeCount == 2)
+    }
+
+    /// The header's CPU figure moves on most samples, and the owner chose to carry it anyway: a
+    /// change to it alone is a write (ADR 0003), while an unchanged one still isn't.
+    @Test func rewritesWhenOnlyTheCPUFigureChanges() {
+        let url = target()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+        let w = LiveSnapshotWriter(url: url)
+        let t30 = t0.addingTimeInterval(30), t60 = t0.addingTimeInterval(60)
+        #expect(w.publish(snapshot(at: t0, device: "fair", cpu: 0.4), now: t0))
+        #expect(!w.publish(snapshot(at: t30, device: "fair", cpu: 0.4), now: t30))
+        #expect(w.publish(snapshot(at: t60, device: "fair", cpu: 0.7), now: t60))
         #expect(w.writeCount == 2)
     }
 

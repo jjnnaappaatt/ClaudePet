@@ -16,6 +16,11 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   billing, subagents, the cycle calendar, this cycle's projects (folder names only, never a path),
   the `/stats` block and the Mac's coarse thermal state, so the Desktop pane can draw what the
   widget and dashboard show. Every block is always written, `null` or `[]` when empty.
+- **The Desktop pane can animate the pet and show the header's °C and CPU %.** live.json gains,
+  still under version 1, `mascot.animation` (the widget's frames, timings, idle odds and sky
+  simulation for the current scene) and `deviceTempC` / `deviceCPUPercent`, read from the reading
+  the widget header shows, so `CLAUDEPET_DEVICE` now reaches the file too. Because those two move
+  on most samples, the file is now rewritten about every 30 s while the app runs.
 
 ### Fixed
 - **A budget you type no longer reads as calibrated.** Editing a Custom session or weekly budget

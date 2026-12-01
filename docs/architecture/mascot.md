@@ -34,6 +34,15 @@ One-shot moments (`WeatherEvent.confetti`, `.lightningStrike`) are edge-detected
 `detectWeatherEdges()` at the end of each `recompute()`, queued, and drained once by `ContentView`;
 nothing fires on the first pass after launch.
 
+The live snapshot's `mascot.animation` publishes the engines' own data — `MascotMachine.frames`,
+`frameDuration` and `nextStateTable`, and `WeatherEngine.motion(for:)` and `.sprites` — so the Desktop
+pane animates exactly as the widget does. Change odds, timings or sky motion in those, never in a
+copy: the engines seed and draw from the same values. `LiveSnapshotTests` replays the pet from the
+published data frame for frame, and the sky only for conditions without rain or lightning: those are
+random, so for them only the parameters are shared, not the drops or flashes. Those replays read the
+same tables the engines do, so `EngineGoldenTests` pins both engines' frames to a hash recorded on the
+code before the tables were pulled out.
+
 `MascotEngine` and `WeatherEngine` are deliberately plain `@MainActor` classes, **not** `@Observable`
 — they're mutated inside `TimelineView` draw closures, and observation there would cause re-render
 loops. Same reason the edge-detection state in `MetricsStore` is `@ObservationIgnored`.

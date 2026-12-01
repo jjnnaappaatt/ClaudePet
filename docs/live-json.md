@@ -14,6 +14,11 @@ change, and bump `version` when a field changes meaning or goes away.
   `generatedAt` and `validUntil` blanked; equal bytes are not rewritten.
 - **At least every 5 minutes** from the app's 30 s idle tick, with a fresh `generatedAt`, so a
   reader can tell a quiet ClaudePet from a dead one.
+- **In practice about every 30 s while the app runs.** The snapshot is built on every recompute and
+  every 30 s tick, and it carries the header's °C and ClaudePet's own CPU %, which the app samples
+  every 15 s and which move on most samples. So most ticks change the bytes and rewrite the file;
+  the byte compare still skips a tick on which nothing moved. A figure is at most one tick (30 s)
+  behind the header.
 - **Never by `swift test`, a `CLAUDEPET_*` render path or a throwaway diagnostic run**
   (`CLAUDEPET_PANELFIT`, `_OPENDASHBOARD`, `_OPENSETTINGS`, `_NOLIVE`). Only the normal app flow
   installs the writer; `CLAUDEPET_HEARTBEAT` keeps it, which is how the writer is checked.
@@ -38,7 +43,9 @@ still between real changes. A reader computes countdowns from `resetsAt`.
 - **Absent block = older writer.** A ClaudePet that knows a block always writes it, as an explicit
   `null` or `[]` when it has no data. A block missing from the file means the running ClaudePet is
   older than the reader: hide that section rather than drawing it empty. `version` stays `1`;
-  the gauges' `caption` and every top-level block from `todayByModel` down were added under it.
+  the gauges' `caption`, every top-level block from `todayByModel` down, `deviceTempC`,
+  `deviceCPUPercent` and `mascot.animation` were added under it. Without `mascot.animation`, draw
+  the static `grid` and `sky`.
 
 ## Privacy
 
@@ -75,7 +82,9 @@ Epochs are integer seconds since 1970 UTC, rounded down. Fractions are 0…1.
 | `cycleDaily` | array of Day | — | One row per date of the current billing cycle, as the dashboard's cycle calendar draws it. Its `work` and `total` sum exactly to `periods.cycle`; its `usd` sums to it within floating-point rounding. |
 | `projects` | Projects | — | This billing cycle split by project. |
 | `stats` | Stats or null | — | Claude Code's `/stats` figures. Null when there is no `/stats` cache. |
-| `device` | string or null | — | The Mac's coarse thermal state: `nominal`, `fair`, `serious` or `critical`. Null when the writer had no reading. No °C and no CPU %: they change every sample. |
+| `device` | string or null | — | The Mac's coarse thermal state: `nominal`, `fair`, `serious` or `critical`, as the widget header shows it. Null when the writer had no reading. |
+| `deviceTempC` | integer or null | °C | The header's temperature: the hottest reading of the first sensor tier that has one — die sensors (`tdie`), else package/device (`tdev`), else anything named like a CPU, SoC or GPU sensor — ignoring readings outside 10–130 °C, rounded to whole degrees exactly as the header prints it ("71°C"). Null when the Mac's sensors can't be read (the header then shows the state alone) or there is no reading. |
+| `deviceCPUPercent` | number or null | % of one core | ClaudePet's **own** CPU use over the last sample, taken every 15–20 s (a 15 s timer with 5 s tolerance), not the Mac's: 100 is one full core and it can exceed 100. Unrounded; print it as the header does: `CPU <1%` when above 0 and below 1, else `CPU ` + the value rounded to a whole number + `%`. Null before the first two samples or with no reading. |
 
 Token figures in the blocks below come in pairs: `work` (input + output, cache excluded) and
 `total` (cache reads and writes included). Show the one `today.tokenBasis` names. USD figures are
@@ -157,7 +166,61 @@ All amounts are **notional API-equivalent** USD at list prices, always cache-inc
 | `weather` | string | — | The sky, from the mood: `clearSky`, `sunny`, `partlyCloudy`, `cloudy`, `overcast`, `drizzle`, `storm`, `heavyStorm`. Present even when `sky` is null. |
 | `grid` | 16 arrays of 16 integers | palette index | Pet and ground on one lattice, rows top to bottom. The static resting face for `emotion`, never an animation frame or the user's custom images; the pet wins a shared cell (they never share one). 0 is transparent. |
 | `sky` | 22 arrays of 16 integers, or null | palette index | The static weather frame for `weather`, drawn behind and above the 16×16 grid (bottom-aligned). Null when weather effects are off. |
-| `palette` | object | `#RRGGBB` | Palette index, as a string key, to colour. Covers every non-zero index `grid` and `sky` can hold. |
+| `palette` | object | `#RRGGBB` | Palette index, as a string key, to colour. Covers every non-zero index `grid`, `sky` and `animation` can hold. |
+| `animation` | Animation | — | How the widget animates this scene. Depends only on `emotion`, `ground`, `weather` and whether weather effects are on, so it changes only when the scene does. |
+
+### Animation (`mascot.animation`)
+
+The widget's pet and sky move; `grid` and `sky` are their still frames. This block is what a reader
+needs to move them the same way. It is built from the code the widget draws with
+(`MascotMachine`, `WeatherEngine.motion`), so the two cannot drift.
+
+**Reduced motion.** When the reader's platform asks for reduced motion, or its view is hidden, draw
+the still `grid` and `sky` and run nothing: the widget pauses both layers then. When it resumes,
+continue from where it stopped rather than catching up.
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `fps` | number | frames/s | The widget's draw rate: 15. The frames below are timed in seconds, so this is how often to redraw, not how long a frame lasts. At 15 the fastest rain (`WeatherEngine.maxRainRowsPerSecond`, 13.8 rows/s) moves under one row per frame; at `lowPowerFps` it moves up to 2.3 rows a frame, so drops skip rows there, as they do in the widget. |
+| `lowPowerFps` | number | frames/s | The draw rate under Low Power Mode: 6. |
+| `maxStepSeconds` | number | s | Clamp each redraw's elapsed time to this (0.5), for the pet and the sky, so a stalled or resumed view doesn't fast-forward. |
+| `frames` | array of 16×16 arrays | palette index | Distinct pet-over-ground frames, on `grid`'s lattice and palette. Frame 0 is `grid`. |
+| `states` | object | — | One entry per idle state (`sit`, `blink`, `walk`, `hop`, `glance`), always all five: `{frames: [index…], seconds}`, the frames to show in order and how long each shows. |
+| `next` | array of `{state, below}` | — | The odds of the next state, as cumulative bounds. When a state's last frame has shown for its `seconds`, roll a uniform number in [0, 1) and play the first row whose `below` exceeds it. The last `below` is 1. |
+| `sky` | Sky or null | — | The sky's simulation. Null when weather effects are off; draw no sky then. |
+
+**Playing the pet.** Start in `sit` at frame 0. Each redraw, add the clamped elapsed time to an
+accumulator; while it is at least the current state's `seconds`, subtract that, step to the next
+frame, and when the state's frames run out pick the next state from `next` and start it at its first
+frame. When the file's mood changes, keep the current state and frame position (clamped to the new
+state's frame count) and switch to the new `frames`, `states` and `next`: the widget swaps the face
+mid-action rather than restarting it. That is why `states` lists all five even when this mood's
+`next` can't pick some of them. The widget rolls with a xorshift64 generator (shifts 13, 7, 17)
+seeded with `0xC1A0DE` at launch, `roll = (next() mod 1000) / 1000`; a reader need not match its
+sequence, only its odds. Never seed from the clock if you want two runs to agree.
+
+### Sky (`mascot.animation.sky`)
+
+The sky is particles, not a loop of frames: rain falls at random columns and each cloud drifts at
+its own speed. So the file carries the simulation, and the reader runs it on the same 16-wide,
+22-tall lattice as `mascot.sky`, bottom-aligned behind the pet. Draw back to front: sun, clouds,
+rain, bolt. Cells off the lattice are skipped; positions are floored to whole cells.
+
+`motion` is this weather's:
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `sun` | boolean | — | Draw the sun (`sprites.sun`). |
+| `raysPerSecond` | number or null | 1/s | When set, also draw `sprites.rays` while `floor(t × raysPerSecond)` is even, `t` the seconds animated so far: they twinkle. Null: no rays. |
+| `clouds` | array of `{x, y, vx, dark, big}` | cells, cells/s | Each cloud's starting column and row, and its drift in columns per second (negative is left). Each redraw, `x += vx × dt`; past `16 + wrapMargin` it jumps to `−wrapMargin`, below `−wrapMargin` to `16 + wrapMargin`. Drawn at `(floor(y), floor(x))` plus each offset of `sprites.cloud` (and `sprites.cloudBig` when `big`), in `inkCloudDark` or `inkCloudLight`. |
+| `rain` | object or null | — | `{drops, rowsPerSecond, jitter, tall}`. Seed `drops` drops at a uniform column in [0, 16) and row in [0, 22), each falling at `rowsPerSecond × u`, `u` uniform in [2 − `jitter`, `jitter`). Each redraw, `y += speed × dt`; past row 22 a drop restarts at a uniform row in [−`respawnAbove`, 0) and a fresh uniform column, keeping its speed. Drawn at `(floor(y), floor(x))` in `inkRain`, plus the row above when `tall`. Null: no rain. |
+| `lightning` | object or null | s | `{firstAfter, everyMin, everyMax, flashSeconds}`. The first flash comes `firstAfter` seconds after the weather starts, each next one a uniform `everyMin`…`everyMax` seconds later, and each shows `sprites.bolt` in `inkBolt` for `flashSeconds`. Null: no lightning. |
+
+`sprites` never changes with the weather: `sun`, `rays` and `bolt` are absolute `[row, col]` cells;
+`cloud` and `cloudBig` are `[row, col]` offsets from a cloud's cell; `wrapMargin` and `respawnAbove`
+are as used above; `inkSun`, `inkCloudLight`, `inkCloudDark`, `inkRain` and `inkBolt` are palette
+indices. The one-shot moments (the confetti burst when a session starts, the forced strike when the
+session crosses into `alarmed`) are events, not weather, and are not in the file.
 
 ### ModelRow (`todayByModel`)
 
