@@ -47,8 +47,16 @@ doctor)
     newer="$(find "$ROOT/Sources" -name '*.swift' -newer "$BIN" | head -3)"
     if [ -n "$newer" ]; then echo "FAIL stale: sources newer than the bundle, e.g. $newer"; ok=0; else echo "fresh: no source newer than the bundle"; fi
   fi
-  live="$(pgrep -f "$ROOT/ClaudePet.app/Contents/MacOS/ClaudePet" || true)"
-  echo "user's live widget: ${live:-not running} (never drive or kill it)"
+  # Any ClaudePet.app outside a .build/verify is the user's, wherever it runs: a gate's scratch
+  # worktree has its own $ROOT. pgrep exits 1 for no match and 3 when it can't list processes
+  # (the Bash sandbox), which must not read as "not running".
+  set +e; procs="$(pgrep -fl '/ClaudePet.app/Contents/MacOS/ClaudePet')"; rc=$?; set -e
+  live="$(printf '%s\n' "$procs" | awk 'NF && $0 !~ /\/\.build\/verify\// {printf "%s ", $1}')"
+  if [ "$rc" -gt 1 ]; then
+    echo "user's live widget: UNKNOWN (pgrep can't list processes here; check with ps -axo pid,command outside the sandbox)"
+  else
+    echo "user's live widget: ${live:-not running} (never drive or kill it)"
+  fi
   if [ -f "$PIDS" ]; then
     while read -r p; do kill -0 "$p" 2>/dev/null && echo "WARN verify pid $p still running: verify.sh cleanup"; done < "$PIDS"
   fi
