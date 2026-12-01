@@ -133,13 +133,27 @@ struct CodexLimitBar: View {
 /// array, and a 0% bar for a tool that isn't installed would be a claim, not a default.
 struct CodexLimitBars: View {
     var barThickness: CGFloat = 9
+    /// Lay the windows out in one row instead of stacking them. The dashboard's height budget charges
+    /// Codex a single row (`DashboardView.codexRowHeight`), so its windows have to share one.
+    var sideBySide = false
 
     @Environment(MetricsStore.self) private var metrics
+    @Environment(\.widgetScale) private var scale: CGFloat
 
     var body: some View {
         let limits = metrics.codexUsage
-        ForEach(Array(limits.enumerated()), id: \.offset) { _, limit in
-            CodexLimitBar(limit: limit, nameWindow: limits.count > 1, barThickness: barThickness)
+        if sideBySide {
+            HStack(alignment: .top, spacing: 14 * scale) {
+                ForEach(Array(limits.enumerated()), id: \.offset) { _, limit in
+                    CodexLimitBar(limit: limit, nameWindow: limits.count > 1,
+                                  barThickness: barThickness)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        } else {
+            ForEach(Array(limits.enumerated()), id: \.offset) { _, limit in
+                CodexLimitBar(limit: limit, nameWindow: limits.count > 1, barThickness: barThickness)
+            }
         }
     }
 }
