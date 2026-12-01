@@ -1,9 +1,10 @@
 import Foundation
 
-/// Drops duplicate assistant turns. Measured on a real corpus, **8,349 of 12,259 `message.id`s
-/// appear more than once**, and every repeat sits inside the same file with byte-identical usage —
-/// they are re-logs of one API response, NOT streaming deltas. Keep one per id and never sum;
-/// summing roughly triples tokens and cost.
+/// Drops duplicate assistant turns. Measured on the real corpus (2026-12-01), **137,788 of 187,837
+/// `message.id`s appear more than once**, and only 408 of those (0.3%) carry differing usage. The
+/// rest are re-logs of one API response with the final usage on every copy, NOT streaming deltas;
+/// keeping the largest copy instead of the earliest would add 0.35% to all-time work. Keep one per
+/// id and never sum: summing roughly triples tokens and cost.
 ///
 /// **This is defeated on purpose by a setting.** `MetricsStore.countRepeatedLogLines` (Settings →
 /// "Count repeated log lines (match /stats)") passes `deduplicated: false` down to

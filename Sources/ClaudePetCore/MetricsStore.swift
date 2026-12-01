@@ -45,9 +45,9 @@ public final class MetricsStore {
     public var weeklyCostBudget: Double = 2000
     public var includeSubagents = true
     /// Count every logged assistant line instead of one per `message.id` — reproduces Claude
-    /// Code's `/stats` figure. Off by default: ~57% of logged lines repeat an id already seen,
-    /// with byte-identical usage, so they are re-logs of one API response rather than extra
-    /// consumption, and counting them roughly doubles every number.
+    /// Code's `/stats` figure. Off by default: about half of logged lines repeat an id already
+    /// seen, and 99.7% of repeated ids carry identical usage on every copy, so they are re-logs of
+    /// one API response rather than extra consumption. Counting them roughly doubles every number.
     public var countRepeatedLogLines = false
     public var weightTokensByModel = true        // gauge counts Opus tokens heavier than Haiku (cost-weighted)
     public var tokenBasis: TokenBasis = .total   // per-day token figures: cache-inclusive total (default) vs work (in+out)

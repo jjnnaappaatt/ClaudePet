@@ -108,10 +108,16 @@ active use it wandered 526–790 MB. Do **not** compare current footprint betwee
 ages — an idle process sheds hundreds of MB, so a 17-minute "before" against a 1-minute "after" is not
 a measurement, it is a clock.
 
-**Dedup is load-bearing:** on a real corpus **8,349 of 12,259 `message.id`s appear more than once**,
-almost every repeat inside the same file — re-logs of one API response, not streaming deltas (3.7% of
-repeats do carry different usage; the earliest copy is kept). Keep one per `messageID` — the first by
-`UsageEntry.keptBefore` — never sum, or tokens and cost roughly triple.
+**Dedup is load-bearing:** on the real corpus (2026-12-01) **137,788 of 187,837 `message.id`s appear
+more than once**, almost every repeat inside the same file. They are re-logs of one API response, not
+streaming deltas: only 408 repeated ids (0.3%) carry differing usage, and most of those date from
+2026-09. October's copies, still on disk, carry the final output from their first line on. Keep one per
+`messageID` — the first by `UsageEntry.keptBefore` — never sum, or tokens and cost roughly triple.
+
+**Keeping the largest copy instead was measured and rejected (#11).** It adds 0.35% to all-time work
+(166.43M → 167.01M) and 0 for 2026-12, and it would put a `.full` re-merge or an O(n) fold back on the
+delta path for nearly every streaming write. Don't re-propose it on a "copies grow as they stream"
+claim without re-measuring first: #11 said 72,984 of 73,016 repeated ids grew, and that did not reproduce.
 
 **…but it is switched off by a setting, so never read a figure as deduped without checking.**
 `countRepeatedLogLines` (Settings → "Count repeated log lines (match /stats)") passes
