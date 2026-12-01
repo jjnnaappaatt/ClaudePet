@@ -27,6 +27,11 @@ public enum AnimationRate {
     /// occluded or Reduce Motion is on, which is where the real saving comes from.
     public static let lowPower: Double = 6
 
+    /// The longest step either engine takes in one draw, in seconds, so waking from a pause or an
+    /// occluded panel resumes the pet and sky instead of fast-forwarding them. Published in the live
+    /// snapshot so the Desktop pane clamps the same way.
+    public static let maxStep: Double = 0.5
+
     /// The rate to draw at right now.
     public static var current: Double {
         ProcessInfo.processInfo.isLowPowerModeEnabled ? lowPower : standard

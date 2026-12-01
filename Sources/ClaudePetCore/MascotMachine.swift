@@ -12,7 +12,8 @@ struct SeededRNG: RandomNumberGenerator {
     }
 }
 
-public enum MascotState: CaseIterable {
+/// Raw values are the names the live snapshot writes (`mascot.animation.states`).
+public enum MascotState: String, CaseIterable, Sendable {
     case sit, blink, walk, hop, glance
 }
 
@@ -47,41 +48,33 @@ public struct MascotMachine {
     }
 
     /// Pick the next idle action, biased by mood: calm moods wander/hop, stressed moods stay
-    /// put and just blink, sleeping holds still.
+    /// put and just blink, sleeping holds still. The roll is drawn for every mood, sleeping
+    /// included, so the RNG stream doesn't depend on which moods the pet passed through.
     public mutating func nextState(for emotion: MascotEmotion = .neutral) -> MascotState {
         let roll = Double(rng.next() % 1000) / 1000.0
+        let table = Self.nextStateTable(for: emotion)
+        return table.first { roll < $0.below }?.state ?? table[table.count - 1].state
+    }
+
+    /// The weights behind `nextState`, as cumulative bounds: the first row whose `below` exceeds a
+    /// roll in [0, 1) is picked. One table for the engine and the live snapshot, which publishes it
+    /// so the Desktop pane picks idle actions by the same odds instead of a copy that could drift.
+    public static func nextStateTable(for emotion: MascotEmotion) -> [(state: MascotState, below: Double)] {
         switch emotion {
         case .sleeping:
-            return .sit                                   // hold the sleeping pose
+            return [(.sit, 1)]                                     // hold the sleeping pose
         case .worried, .alarmed:
-            return roll < 0.7 ? .sit : .blink             // anxious — no wandering
+            return [(.sit, 0.7), (.blink, 1)]                      // anxious — no wandering
         case .exhausted:
-            return .sit                                   // spent; holds the slumped pose
+            return [(.sit, 1)]                                     // spent; holds the slumped pose
         case .focused:
-            return roll < 0.85 ? .sit : .blink            // head down, working
-        case .happy, .celebrating:
-            switch roll {                                 // livelier
-            case ..<0.30: return .sit
-            case ..<0.60: return .blink
-            case ..<0.75: return .glance
-            case ..<0.88: return .walk
-            default:      return .hop
-            }
-        case .content:
-            switch roll {                                 // settled, but still looks about
-            case ..<0.34: return .sit
-            case ..<0.66: return .blink
-            case ..<0.84: return .glance
-            default:      return .walk
-            }
-        case .neutral:
-            switch roll {                                 // idle mix with the odd look-around
-            case ..<0.36: return .sit
-            case ..<0.68: return .blink
-            case ..<0.83: return .glance
-            case ..<0.94: return .walk
-            default:      return .hop
-            }
+            return [(.sit, 0.85), (.blink, 1)]                     // head down, working
+        case .happy, .celebrating:                                 // livelier
+            return [(.sit, 0.30), (.blink, 0.60), (.glance, 0.75), (.walk, 0.88), (.hop, 1)]
+        case .content:                                             // settled, but still looks about
+            return [(.sit, 0.34), (.blink, 0.66), (.glance, 0.84), (.walk, 1)]
+        case .neutral:                                             // idle mix with the odd look-around
+            return [(.sit, 0.36), (.blink, 0.68), (.glance, 0.83), (.walk, 0.94), (.hop, 1)]
         }
     }
 }

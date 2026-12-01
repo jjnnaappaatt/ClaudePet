@@ -40,8 +40,13 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
     public var projects: Projects
     public var stats: Stats?
     /// The Mac's coarse thermal state, lowercased `ThermalPressure.label`. Injected by the app
-    /// target: Core has no access to it. No °C or CPU%, which change every sample.
+    /// target: Core has no access to it.
     public var device: String?
+    /// The header's °C (whole degrees) and ClaudePet's own CPU % (raw), ADR 0003. They move on most
+    /// device samples, so the file rewrites about every tick while the app runs; the owner accepted
+    /// that trade.
+    public var deviceTempC: Int? = nil
+    public var deviceCPUPercent: Double? = nil
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -65,6 +70,8 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
         try c.encode(projects, forKey: .projects)
         try c.encode(stats, forKey: .stats)
         try c.encode(device, forKey: .device)
+        try c.encode(deviceTempC, forKey: .deviceTempC)
+        try c.encode(deviceCPUPercent, forKey: .deviceCPUPercent)
     }
 
     public struct Gauge: Codable, Equatable, Sendable {
@@ -359,6 +366,8 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
         public var sky: [[UInt8]]?
         /// Palette index (as a string — JSON keys are strings) → `#RRGGBB`.
         public var palette: [String: String]
+        /// How the widget animates this scene, added under v1 (ADR 0003).
+        public var animation: Animation
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -368,7 +377,59 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
             try c.encode(grid, forKey: .grid)
             try c.encode(sky, forKey: .sky)
             try c.encode(palette, forKey: .palette)
+            try c.encode(animation, forKey: .animation)
         }
+    }
+
+    /// The widget's animation for one mood, ground and sky, as static data: a function of those three
+    /// and the weather toggle only, so it holds still byte for byte until the scene itself changes.
+    /// Built from the code the widget draws with (`MascotMachine`, `WeatherEngine.motion`), never a
+    /// copy of it.
+    public struct Animation: Codable, Equatable, Sendable {
+        /// `AnimationRate.standard` and `.lowPower`: the draw rates, not the frame timing.
+        public var fps: Double
+        public var lowPowerFps: Double
+        /// The longest step one draw advances, so a resumed scene doesn't fast-forward.
+        public var maxStepSeconds: Double
+        /// Distinct 16×16 pet-over-ground frames; `states` index into this. Frame 0 is `grid`.
+        public var frames: [[[UInt8]]]
+        /// Every `MascotState` by name, even one `next` can't pick in this mood: a mood change keeps
+        /// the state the pet is in and swaps only its face, so a pane mid-hop when the pet turns
+        /// worried finishes the hop with worried frames, as the widget does.
+        public var states: [String: State]
+        /// The pick made each time a state's frames run out, as cumulative bounds over a roll in
+        /// [0, 1): the first row whose `below` exceeds the roll wins.
+        public var next: [Pick]
+        /// The sky's simulation, or null when weather effects are off.
+        public var sky: Sky?
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(fps, forKey: .fps)
+            try c.encode(lowPowerFps, forKey: .lowPowerFps)
+            try c.encode(maxStepSeconds, forKey: .maxStepSeconds)
+            try c.encode(frames, forKey: .frames)
+            try c.encode(states, forKey: .states)
+            try c.encode(next, forKey: .next)
+            try c.encode(sky, forKey: .sky)
+        }
+    }
+
+    public struct State: Codable, Equatable, Sendable {
+        /// Indices into `Animation.frames`, played in order.
+        public var frames: [Int]
+        /// How long each frame shows.
+        public var seconds: Double
+    }
+
+    public struct Pick: Codable, Equatable, Sendable {
+        public var state: String
+        public var below: Double
+    }
+
+    public struct Sky: Codable, Equatable, Sendable {
+        public var motion: SkyMotion
+        public var sprites: SkySprites
     }
 
     /// Sorted keys, so two encodings of one state are byte-identical.
@@ -389,9 +450,39 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
     /// The widget's pet over its ground on one lattice. The pet wins a shared cell, though by
     /// construction there is none (docs/architecture/mascot.md).
     public static func grid(emotion: MascotEmotion, ground: GroundCondition) -> [[UInt8]] {
-        let pet = MascotArt.face(emotion)
+        composite(MascotArt.face(emotion), over: GroundArt.matrix(for: ground))
+    }
+
+    private static func composite(_ pet: [[UInt8]], over soil: [[UInt8]]) -> [[UInt8]] {
+        zip(pet, soil).map { p, g in zip(p, g).map { $0 != 0 ? $0 : $1 } }
+    }
+
+    /// The widget's animation of `emotion` over `ground`, with `weather`'s sky unless it is nil
+    /// (weather effects off). Frames are deduplicated in first-use order over `MascotState.allCases`,
+    /// `sit` first, so frame 0 is the resting face `grid` shows and one scene always lists them the
+    /// same way.
+    public static func animation(emotion: MascotEmotion, ground: GroundCondition,
+                                 weather: WeatherCondition?) -> Animation {
+        let machine = MascotMachine()
         let soil = GroundArt.matrix(for: ground)
-        return zip(pet, soil).map { p, g in zip(p, g).map { $0 != 0 ? $0 : $1 } }
+        var frames: [[[UInt8]]] = []
+        func index(_ pet: [[UInt8]]) -> Int {
+            let f = composite(pet, over: soil)
+            if let i = frames.firstIndex(of: f) { return i }
+            frames.append(f)
+            return frames.count - 1
+        }
+        var states: [String: State] = [:]
+        for s in MascotState.allCases {
+            states[s.rawValue] = State(frames: machine.frames(for: s, emotion: emotion).map(index),
+                                       seconds: machine.frameDuration(for: s))
+        }
+        return Animation(fps: AnimationRate.standard, lowPowerFps: AnimationRate.lowPower,
+                         maxStepSeconds: AnimationRate.maxStep, frames: frames, states: states,
+                         next: MascotMachine.nextStateTable(for: emotion)
+                             .map { Pick(state: $0.state.rawValue, below: $0.below) },
+                         sky: weather.map { Sky(motion: WeatherEngine.motion(for: $0),
+                                                sprites: WeatherEngine.sprites) })
     }
 }
 
@@ -401,7 +492,7 @@ extension MetricsStore {
     /// The snapshot of this store at `now`. Every figure goes through a `now`-taking resolution —
     /// never a helper that reads `Date()` itself (`blockRemaining`, `weeklyRemaining`) — so a
     /// pinned clock pins the whole file. `device` comes from the app target; Core can't read it.
-    public func liveSnapshot(now: Date, device: ThermalPressure? = nil) -> LiveSnapshot {
+    public func liveSnapshot(now: Date, device: DeviceReading? = nil) -> LiveSnapshot {
         func gauge(_ w: GaugeWindow) -> LiveSnapshot.Gauge {
             let source = gaugeSource(w, unit: budgetUnit, now: now)
             return .init(fraction: gaugeFraction(w, unit: budgetUnit, now: now),
@@ -442,7 +533,9 @@ extension MetricsStore {
                           grid: LiveSnapshot.grid(emotion: emotion, ground: ground),
                           sky: weatherEffectsEnabled ? WeatherEngine.staticFrame(for: weather) : nil,
                           palette: Dictionary(uniqueKeysWithValues:
-                              MascotPalette.hex.map { (String($0.key), $0.value) })),
+                              MascotPalette.hex.map { (String($0.key), $0.value) }),
+                          animation: LiveSnapshot.animation(emotion: emotion, ground: ground,
+                                                            weather: weatherEffectsEnabled ? weather : nil)),
             todayByModel: todayByModel.map {
                 .init(family: $0.family.rawValue, workTokens: $0.workTokens,
                       totalTokens: $0.totalTokens, costUSD: $0.costUSD, unpriced: $0.unpriced)
@@ -470,7 +563,11 @@ extension MetricsStore {
                       total: $0.totalTokens, usd: $0.costUSD)
             }),
             stats: stats.map { liveStats($0, now: now) },
-            device: device.map { $0.label.lowercased() })
+            device: device.map { $0.pressure.label.lowercased() },
+            // °C rounded exactly as the header prints it. CPU is left raw: any rounding moves a value
+            // across one of `Format.cpu`'s edges ("CPU <1%" against 0 or 1), so the reader rounds it.
+            deviceTempC: device?.celsius.map { Int($0.rounded()) },
+            deviceCPUPercent: device?.cpuPercent)
     }
 
     /// Each gauge's caption from its own window alone. The budget is resolved at `now`, so a fit

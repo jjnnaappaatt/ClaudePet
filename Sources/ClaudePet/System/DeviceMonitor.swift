@@ -9,9 +9,10 @@ import ClaudePetCore
 /// rather than linked, so a macOS release that removes or renames a symbol degrades this to the
 /// public `ProcessInfo.thermalState` alone instead of failing to launch.
 ///
-/// A singleton read directly by `StatsHeaderView` rather than another `.environment` object: the
-/// header is rendered from half a dozen roots (widget, dashboard, both snapshot paths) and every one
-/// would need the injection, while there is only ever one machine to describe.
+/// A singleton read directly by `StatsHeaderView` and the live.json writer rather than another
+/// `.environment` object: the header is rendered from half a dozen roots (widget, dashboard, both
+/// snapshot paths) and every one would need the injection, while there is only ever one machine to
+/// describe.
 @MainActor @Observable
 final class DeviceMonitor {
     static let shared = DeviceMonitor()
@@ -66,8 +67,7 @@ final class DeviceMonitor {
         }
     }
 
-    /// Read fresh on each call rather than from `reading`, so the live snapshot gets the state
-    /// whether or not the monitor has started sampling.
+    /// `ProcessInfo`'s state, read fresh on each call.
     nonisolated static func pressure() -> ThermalPressure {
         switch ProcessInfo.processInfo.thermalState {
         case .nominal: return .nominal

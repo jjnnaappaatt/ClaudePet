@@ -35,7 +35,7 @@ public final class MascotEngine {
     public func advance(to date: Date) {
         guard let last = lastTick else { lastTick = date; return }
         lastTick = date
-        accumulator += min(date.timeIntervalSince(last), 0.5)
+        accumulator += min(date.timeIntervalSince(last), AnimationRate.maxStep)
 
         while accumulator >= frameDuration {
             accumulator -= frameDuration
