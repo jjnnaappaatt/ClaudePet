@@ -13,6 +13,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var dashboardWC = DashboardWindowController(metrics: metrics)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // On macOS 27, SwiftUI presents the app's only scene at launch, even a `Settings` one, so
+        // every start put an unrequested "ClaudePet Settings" window on screen. That window is
+        // titled and visible, so `AppPolicy.revertToAccessory` counted it as a real window still
+        // open, and the app kept its Dock icon and menu bar after the dashboard or Settings closed.
+        // It is not window restoration (no saved state exists). SwiftUI's own switch for this,
+        // `defaultLaunchBehavior(.suppressed)`, is macOS 15+, and `SceneBuilder` can't
+        // `if #available` it under our macOS 14 floor. Every real window here is opened on demand,
+        // so none belongs on screen yet. `CLAUDEPET_OPENDASHBOARD`'s `afterClose policy=1` is the check.
+        for w in NSApp.windows where w.isVisible && w.styleMask.contains(.titled) { w.close() }
+
         // Debug-only: render the 1024px app-icon master (transparent margins).
         if let iconPath = ProcessInfo.processInfo.environment["CLAUDEPET_ICON"] {
             let r = ImageRenderer(content: AppIconView())
