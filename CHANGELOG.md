@@ -18,6 +18,10 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   widget and dashboard show. Every block is always written, `null` or `[]` when empty.
 
 ### Fixed
+- **The dashboard's bottom row fits again when Codex reports two windows.** Codex now reports a
+  session window beside the weekly one, and the dashboard stacked them as two rows when its height
+  budget allowed for one, so "By project" ran off the bottom of the window at 900×800, 1400×900
+  and 1990×820. The two Codex bars now share one row on the dashboard. The widget is unchanged.
 - **A budget you type no longer reads as calibrated.** Editing a Custom session or weekly budget
   drops that gauge's calibration, so Settings calls it "your custom budget" and live.json reports
   `custom`; an untouched fit reports `fitted` under Custom as well as Auto, and only in the unit it

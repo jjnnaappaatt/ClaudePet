@@ -94,6 +94,13 @@ struct DashboardView: View {
     /// the stricter dataset there, which is exactly the divergence that has caused two of this
     /// constant's past mistakes. 70 closes it and restores the no-row margins everywhere.
     ///
+    /// ONE row however many windows Codex reports: the dashboard lays them side by side
+    /// (`CodexLimitBars.sideBySide`). Stacked, Codex's session + weekly pair cost a second 70 that this
+    /// budget never held, and the bottom row clipped at every height-bound size, 900×800 included.
+    /// Side by side, real data on 2026-12-01 measured 11 / 12 / 7 / 8 at 900×800 / 1400×900 /
+    /// 1990×820 / 1470×923; one faked window (`CLAUDEPET_CODEX=4`) also gave 7 at 1990×820, so the drop
+    /// from the table's 11 there is the data having grown, not the side-by-side row.
+    ///
     /// Re-measure the same way if the row changes shape: every gauge in that card stretches, so
     /// nothing looks tight until it suddenly clips. Measure the bottom-most *card* pixel, not the text.
     private static let codexRowHeight: CGFloat = 70
@@ -438,7 +445,7 @@ struct DashboardView: View {
             // gets no orphaned rule where the row would have been.
             if !metrics.codexUsage.isEmpty {
                 divider
-                CodexLimitBars(barThickness: Self.barThickness)
+                CodexLimitBars(barThickness: Self.barThickness, sideBySide: true)
                 Spacer(minLength: 0)
             }
             divider
