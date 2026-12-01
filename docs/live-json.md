@@ -215,7 +215,7 @@ Each of `week`, `calendarWeek` and `cycle` is an Amount `{work, total, usd}` (to
 ### Account
 
 The widget's billing line shows the API value as a multiple of what was paid: `cost.cycleUSD ÷
-monthlyPriceUSD`, when the price is above 0.
+(monthlyPriceUSD + creditSpentUSD)`, rounded to a whole number, when that sum is above 0.
 
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
