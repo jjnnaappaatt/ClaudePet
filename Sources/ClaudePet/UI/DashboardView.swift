@@ -394,7 +394,8 @@ struct DashboardView: View {
             // size. Beside the pet, the header is free until it outgrows the sky block.
             HStack(alignment: .top, spacing: 14 * scale) {
                 // Three layers — see `ContentView.header` for how the grids relate. The pet and
-                // its sky are the 5h session; the ground beneath it is the week.
+                // its sky are the 5h session (the week, on a plan with no 5h limit); the ground
+                // beneath it is the week.
                 ZStack(alignment: .bottom) {
                     if metrics.weatherEffectsEnabled {
                         WeatherView(width: pet, height: sky, engine: weatherEngine)
@@ -422,9 +423,10 @@ struct DashboardView: View {
             }
 
             // The gauges sit under the pet, so the mood on its face and the bar that produced it read
-            // as one statement: `mascotEmotion` derives from `blockFraction` — the 5h gauge directly
-            // beneath. The weekly bar below it is NOT the face's number; it drives the ground layer
-            // under the pet's feet. (It used to be `max(5h, weekly)`; see `MetricsStore`.)
+            // as one statement: `mascotEmotion` derives from the top gauge directly beneath. That is
+            // the 5h gauge, and the weekly bar below it drives only the ground under the pet's feet
+            // (it used to be `max(5h, weekly)`; see `MetricsStore`). On a plan with no 5h limit there
+            // is no 5h gauge, and the face reads the weekly bar, which is then the top one.
             // A Spacer between every section rather than one at the end. Whatever slack the row has
             // used to pool at the bottom, so the gauges bunched under the mascot with a void beneath
             // them; equal spacers distribute it into the gaps instead, which is what actually reads as
@@ -435,10 +437,15 @@ struct DashboardView: View {
             // `refHeight` and shrinks the type on the whole page. Measure before assuming otherwise —
             // the spare here was 15pt, not the 74 an earlier reading of this comment claimed.
             divider
+            // The Spacer stays outside the condition: it is the header's share of the slack, so a
+            // plan with no 5-hour limit (`MetricsStore.hasSessionLimit`) loses the 5h gauge without
+            // the weekly bar closing up under the header.
             Spacer(minLength: 0)
-            BudgetGauge(barThickness: Self.barThickness)
-            Spacer(minLength: 0)
-            divider
+            if metrics.hasSessionLimit {
+                BudgetGauge(barThickness: Self.barThickness)
+                Spacer(minLength: 0)
+                divider
+            }
             WeeklyLimitBar(barThickness: Self.barThickness)
             Spacer(minLength: 0)
             // Its own divider rather than one inside `CodexLimitBars`, so a machine without Codex

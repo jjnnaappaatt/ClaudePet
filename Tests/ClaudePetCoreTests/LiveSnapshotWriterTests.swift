@@ -17,9 +17,9 @@ import Foundation
                                            blockStartedAt: nil)
         let zero = LiveSnapshot.Amount(work: 0, total: 0, usd: 0)
         let fiveHour = LiveSnapshot.Gauge(fraction: fraction, resetsAt: epoch + 7200, source: .server,
-                                          asOf: epoch - 60, caption: caption)
+                                          asOf: epoch - 60, caption: caption, limited: true)
         let weekly = LiveSnapshot.Gauge(fraction: 0.2, resetsAt: epoch + 86_400, source: .plan,
-                                        asOf: nil, caption: caption)
+                                        asOf: nil, caption: caption, limited: true)
         return LiveSnapshot(
             version: LiveSnapshot.currentVersion, generatedAt: Int(now.timeIntervalSince1970),
             validUntil: Int(now.timeIntervalSince1970) + 3600,

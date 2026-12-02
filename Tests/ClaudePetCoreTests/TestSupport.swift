@@ -31,6 +31,12 @@ enum TestSupport {
     @MainActor
     static func store(defaults: UserDefaults) -> MetricsStore {
         let s = MetricsStore(defaults: defaults)
+        // `init` reads the developer's real `~/.claude.json`; CI has none, so it sees `.unknown`.
+        // Pin that here too, or whether the 5h gauge exists follows whoever runs the suite (an
+        // Ultra account has no 5h limit, which moves the pet's mood onto the weekly gauge), and so
+        // does every read of `plan`. The stored budgets and `monthlyPrice` that `init` already
+        // copied from the real plan are not reset here.
+        s.account = .unknown
         s.statuslineCachePath = noStatuslineCache
         s.statsCachePath = noStatsCache
         s.statsTranscriptRoot = nil

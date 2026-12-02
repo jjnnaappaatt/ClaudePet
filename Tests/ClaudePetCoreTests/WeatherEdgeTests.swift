@@ -57,6 +57,31 @@ import Foundation
         #expect(s.consumeWeatherEvents().isEmpty)
     }
 
+    /// On a plan with no 5-hour limit (Ultra) a local block rolling over while you keep working frees
+    /// no room, so it throws no confetti; the same rollover on a plan with one still does. The store
+    /// sits inside block A, then a turn 5.3h after A's start opens block B.
+    @Test func blockRolloverThrowsConfettiOnlyWithASessionLimit() {
+        let now = Date()
+        let a = TestSupport.entry(at: now.addingTimeInterval(-5.4 * 3600), input: 600, output: 400)
+        let b = TestSupport.entry(at: now.addingTimeInterval(-0.1 * 3600), input: 600, output: 400)
+        func events(_ account: AccountInfo) -> [WeatherEvent] {
+            let s = freshStore()
+            s.account = account
+            s.ingestForTesting([a])                    // prime: A has ended by `now`, so idle
+            s.recompute(now: now.addingTimeInterval(-0.5 * 3600))   // inside A
+            #expect(s.activeBlock?.start == a.timestamp)
+            _ = s.consumeWeatherEvents()               // idle → active: confetti on any plan
+            s.ingestForTesting([a, b])                 // B opens while A was active
+            #expect(s.activeBlock?.start == b.timestamp)
+            return s.consumeWeatherEvents()
+        }
+        #expect(events(.unknown) == [.confetti])
+        let ultra = AccountInfo(plan: AccountPlan.plan(forTier: "default_claude_max_20x",
+                                                       planDisplayName: "Ultra"),
+                                subscriptionStart: nil)
+        #expect(events(ultra).isEmpty)
+    }
+
     @Test func serverWindowRollFiresConfetti() {
         let s = freshStore()
         s.useStatuslineData = true

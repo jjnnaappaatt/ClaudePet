@@ -81,9 +81,14 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
         /// When Claude reported this % (the statusline cache's mtime); null unless `source` is server.
         public var asOf: Int?
         public var caption: Caption
+        /// False when the account's plan enforces no such window (the 5h gauge on Ultra): the widget
+        /// draws no gauge then. Always true for `weekly`. Added under v1, so a reader that finds it
+        /// missing has an older writer and draws the gauge as before.
+        public var limited: Bool
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(limited, forKey: .limited)
             try c.encode(fraction, forKey: .fraction)
             try c.encode(resetsAt, forKey: .resetsAt)
             try c.encode(source, forKey: .source)
@@ -499,7 +504,8 @@ extension MetricsStore {
                          resetsAt: resetDate(w, now: now).map(epoch),
                          source: source,
                          asOf: source == .server ? serverUsage.map { epoch($0.asOf) } : nil,
-                         caption: caption(w, source: source, now: now))
+                         caption: caption(w, source: source, now: now),
+                         limited: w == .weekly || hasSessionLimit(now: now))
         }
         func mean(_ pick: (DayTotal) -> Double) -> Double { priorDayMean(pick, now: now, calendar: calendar) }
         func amount(_ t: Totals) -> LiveSnapshot.Amount {

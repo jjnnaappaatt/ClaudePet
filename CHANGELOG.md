@@ -23,6 +23,12 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   on most samples, the file is now rewritten about every 30 s while the app runs.
 
 ### Fixed
+- **Ultra shows as Ultra, with no 5-hour gauge.** The plan pill read "Max 20×" because Ultra shares
+  its rate-limit tier with Max 20×; the plan is now named by Claude's own `planDisplayName` from
+  `~/.claude.json` when present (budgets and price still come from the tier). Ultra has a weekly
+  limit only, so the widget and dashboard no longer draw a 5-hour gauge for it, the pet and its sky
+  follow the weekly gauge instead, and live.json marks it with `fiveHour.limited: false` (added
+  under version 1). A live 5-hour reading from Claude still shows the gauge.
 - **The dashboard's bottom row fits again when Codex reports two windows.** Codex now reports a
   session window beside the weekly one, and the dashboard stacked them as two rows when its height
   budget allowed for one, so "By project" ran off the bottom of the window at 900×800, 1400×900

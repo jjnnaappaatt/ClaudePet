@@ -1669,6 +1669,15 @@ public final class MetricsStore {
         return s
     }
 
+    /// Whether the account has a 5-hour session limit at all. False on a plan without one (Ultra,
+    /// `AccountPlan.hasSessionLimit`): the widget and dashboard then draw no 5h gauge, the pet reads
+    /// the weekly gauge, and live.json marks `fiveHour.limited` false. A fresh, usable 5h reading
+    /// from Claude overrides the plan, so a plan that gains a session limit shows it at once.
+    public func hasSessionLimit(now: Date = Date()) -> Bool {
+        plan.hasSessionLimit || serverLimit(.block, now: now) != nil
+    }
+    public var hasSessionLimit: Bool { hasSessionLimit() }
+
     /// True when Claude's real 5h utilization is available, fresh, and its window hasn't reset.
     public var serverDriven5h: Bool { serverLimit(.block) != nil }
     /// True when Claude's real 7-day utilization is available, fresh, and its window hasn't reset.
@@ -1698,11 +1707,17 @@ public final class MetricsStore {
     /// signal — `groundCondition`, the terrain under the pet's feet — so each carries exactly one
     /// number. Don't fold weekly back in here; that would make the ground redundant and the face
     /// ambiguous again.
+    ///
+    /// The one exception is a plan with no 5-hour limit (`hasSessionLimit`): there the 5h fraction
+    /// divides by a cap that doesn't exist, so the face reads the weekly gauge, the only limit the
+    /// account has. Ground and face then say the same thing, which is true. It still sleeps when no
+    /// session is running: that is activity, not a limit.
     public var mascotEmotion: MascotEmotion { mascotEmotion(now: Date()) }
 
     public func mascotEmotion(now: Date) -> MascotEmotion {
         guard activeBlock != nil || serverLimit(.block, now: now) != nil else { return .sleeping }
-        switch gaugeFraction(.block, unit: budgetUnit, now: now) {
+        let window: GaugeWindow = hasSessionLimit(now: now) ? .block : .weekly
+        switch gaugeFraction(window, unit: budgetUnit, now: now) {
         case ..<0.05: return .celebrating   // fresh window, lots of room
         case ..<0.25: return .happy
         case ..<0.50: return .content
@@ -1717,7 +1732,8 @@ public final class MetricsStore {
     // MARK: - Weather & ground
 
     /// The pet's ambient sky, derived from the same mood the face shows — so the two always agree,
-    /// and the whole scene means one thing: your 5-hour session.
+    /// and the whole scene means one thing: your 5-hour session (your week, on a plan with no 5-hour
+    /// limit; see `mascotEmotion`).
     public var weatherCondition: WeatherCondition { .from(mascotEmotion) }
 
     /// The ground under the pet: the **weekly** limit. Unlike the mood there is no idle state — a
@@ -1737,8 +1753,11 @@ public final class MetricsStore {
         let weekly = Int((weeklyFraction(unit: budgetUnit) * 100).rounded())
         let mood = mascotEmotion == .sleeping
             ? "The pet is asleep — no session is running."
-            : "The pet and its sky follow your 5-hour session (\(session)% — \(mascotEmotion.rawValue), "
+            : hasSessionLimit
+            ? "The pet and its sky follow your 5-hour session (\(session)% — \(mascotEmotion.rawValue), "
               + "\(weatherCondition.rawValue))."
+            : "Your plan has no 5-hour limit, so the pet and its sky follow your weekly limit "
+              + "(\(weekly)% — \(mascotEmotion.rawValue), \(weatherCondition.rawValue))."
         return mood + " The ground it stands on follows your weekly limit "
             + "(\(weekly)% — \(groundCondition.rawValue))."
     }
@@ -1783,8 +1802,10 @@ public final class MetricsStore {
         guard didInitialEdgePass, let prev = prevWindowToken else { return }   // first pass: prime only
 
         // Fresh 5h window: became active from idle, or the window identity advanced while active.
+        // On a plan with no 5-hour limit a local block rolling over frees no room, so only a session
+        // starting from idle earns the burst there.
         let freshWindow = (token.isActive && !prev.isActive)
-            || (token.isActive && prev.isActive
+            || (token.isActive && prev.isActive && hasSessionLimit
                 && (token.blockStart != prev.blockStart || token.serverReset != prev.serverReset))
         if freshWindow { pendingWeatherEvents.append(.confetti) }
 
