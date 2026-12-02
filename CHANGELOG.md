@@ -34,6 +34,10 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   on most samples, the file is now rewritten about every 30 s while the app runs.
 
 ### Fixed
+- **A downgrade from Ultra no longer keeps reading "Ultra".** `~/.claude.json` can keep a stale
+  `planDisplayName` beside the new rate-limit tier. When a name that only comes on one tier
+  ("Ultra", on Max 20×) sits on a different tier, the tier now names the plan ("Max 5×") and keeps
+  its 5-hour gauge.
 - **Ultra shows as Ultra, with no 5-hour gauge.** The plan pill read "Max 20×" because Ultra shares
   its rate-limit tier with Max 20×; the plan is now named by Claude's own `planDisplayName` from
   `~/.claude.json` when present (budgets and price still come from the tier). Ultra has a weekly

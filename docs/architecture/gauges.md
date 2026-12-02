@@ -112,6 +112,15 @@ Ultra's statusline cache has `five_hour: null`. `hasSessionLimit(now:)` is the p
 server 5h reading, and only decides whether the 5h gauge is drawn and what the pet reads: the 5h
 value chain above still runs, so live.json's `fiveHour` keeps its estimate for older readers.
 
+**The tier wins when the name contradicts it.** `planDisplayName` can go stale: after a downgrade
+from Ultra to Max 5× (2026-12-02) `~/.claude.json` still said "Ultra", from a profile fetched a day
+earlier, beside an already-current `default_claude_max_5x`. `AccountPlan.tierForPlanName` lists the
+names that only ever come on one tier (today `ultra` → `max_20`). When the tier names a different
+plan, the name is ignored: the plan is named by its tier ("Max 5×") and keeps the tier's session
+limit, so from the next launch (`AccountInfo.detect()` runs only in `MetricsStore.init`) the 5h
+gauge is drawn without waiting for a server 5h reading. An empty tier, or one `plan(forTier:)`
+doesn't recognise, contradicts nothing, and a name outside the table is taken as it is on any tier.
+
 `MetricsStore.statuslineCachePath` defaults to the **real** `/tmp/claude` file, so any test that
 asserts a budget must go through `TestSupport.store(defaults:)` — otherwise it passes or fails by
 time of day, on the developer's own live usage.
