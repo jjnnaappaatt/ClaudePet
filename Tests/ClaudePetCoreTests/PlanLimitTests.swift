@@ -5,7 +5,8 @@ import Foundation
 /// The plan's name comes from Claude's own `planDisplayName` when `~/.claude.json` has one, and a
 /// plan without a 5-hour limit (Ultra) draws no 5h gauge. Ultra shares `default_claude_max_20x`
 /// with Max 20×, so the tier alone showed "Max 20×" and a session gauge against a cap that doesn't
-/// exist.
+/// exist. The name yields to the tier only when the tier names another plan: a stale "Ultra" left
+/// beside the tier a downgrade wrote.
 @MainActor
 @Suite struct PlanLimitTests {
 
@@ -53,6 +54,38 @@ import Foundation
         #expect(max.hasSessionLimit)
         let blank = AccountPlan.plan(forTier: "default_claude_max_5x", planDisplayName: "  ")
         #expect(blank == AccountPlan.plan(forTier: "default_claude_max_5x"))
+    }
+
+    /// A downgrade from Ultra leaves the stale name beside the new tier (measured 2026-12-02:
+    /// "Ultra" with `default_claude_max_5x`). The tier wins, with its own name and session limit.
+    @Test func aPlanNameThatContradictsItsTierYieldsToTheTier() throws {
+        let dir = try home(["planDisplayName": "Ultra",
+                            "organizationRateLimitTier": "default_claude_max_5x"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plan = AccountInfo.detect(homeURL: dir).plan
+        #expect(plan == AccountPlan.plan(forTier: "default_claude_max_5x"))
+        #expect(plan.displayName == "Max 5×")
+        #expect(plan.hasSessionLimit)
+        for tier in ["claude_pro", "default_claude_max", "claude_free"] {
+            let p = AccountPlan.plan(forTier: tier, planDisplayName: "ultra")
+            #expect(p == AccountPlan.plan(forTier: tier))
+        }
+    }
+
+    /// The guard only rejects a contradiction by a tier that names another plan: Ultra on its own
+    /// tier, with no tier, or on a tier this code doesn't recognise still reads as Ultra; a name
+    /// outside the table is taken as it is on any tier.
+    @Test func aPlanNameConsistentWithItsTierStillNamesThePlan() {
+        let ultra = AccountPlan.plan(forTier: "default_claude_max_20x", planDisplayName: "Ultra")
+        #expect(ultra.displayName == "Ultra" && !ultra.hasSessionLimit)
+        let noTier = AccountPlan.plan(forTier: "", planDisplayName: "Ultra")
+        #expect(noTier.displayName == "Ultra" && !noTier.hasSessionLimit)
+        let newTier = AccountPlan.plan(forTier: "default_claude_ultra", planDisplayName: "Ultra")
+        #expect(newTier.displayName == "Ultra" && !newTier.hasSessionLimit)
+        let max = AccountPlan.plan(forTier: "default_claude_max_20x", planDisplayName: "Max")
+        #expect(max.displayName == "Max 20×" && max.hasSessionLimit)
+        let other = AccountPlan.plan(forTier: "default_claude_max_5x", planDisplayName: "Team Premium")
+        #expect(other.displayName == "Team Premium" && other.hasSessionLimit)
     }
 
     // MARK: - The store

@@ -98,7 +98,7 @@ notional API-equivalent, cache-inclusive, as in Cost. Local days are epochs of l
 
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
-| `limited` | boolean | — | True when the account's plan enforces this window. False only for `fiveHour` on a plan without a 5-hour limit (Ultra, named by `planDisplayName` in `~/.claude.json`), unless Claude itself reports a usable 5-hour window. The widget draws no gauge when it is false, and a reader shouldn't either. Always true for `weekly`. |
+| `limited` | boolean | — | True when the account's plan enforces this window. False only for `fiveHour` on a plan without a 5-hour limit (Ultra, named by `planDisplayName` in `~/.claude.json` on a tier that agrees with it; see `plan`), unless Claude itself reports a usable 5-hour window. The widget draws no gauge when it is false, and a reader shouldn't either. Always true for `weekly`. |
 | `fraction` | number | 0…1 | How full the gauge is, as the widget draws it. |
 | `resetsAt` | integer or null | epoch s | When the window resets: Claude's own reset when `source` is `server`, else ClaudePet's local window end. Null when the 5h gauge has no active session. |
 | `source` | string | — | Where `fraction` comes from, in resolution order: `server` (Claude's real %, from a fresh statusline cache whose window hasn't reset), `fitted` (used ÷ a budget back-solved from Claude's % within the last 14 days, in the unit shown, and not edited by hand since, whether Budget source is Auto or Custom), `anchor` (used ÷ a budget from your own completed windows, which runs high), `plan` (used ÷ a tier-scaled plan estimate), `custom` (used ÷ the stored budget when ClaudePet can't show it is an untouched fit in the unit shown: a budget you typed in, a fit you later edited by hand, a fit made in the other unit, or, under Custom only, a fit older than 14 days; under Auto an expired fit falls to `anchor` or `plan`). Editing a gauge's budget by hand turns that gauge alone from `fitted` to `custom`; the next fit turns it back. |
@@ -287,7 +287,7 @@ The widget's billing line shows the API value as a multiple of what was paid: `c
 
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
-| `plan` | string | — | The plan's display name, e.g. `Max 5×` or `Ultra`: Claude's own `planDisplayName` when `~/.claude.json` has one, else named from the rate-limit tier. `—` when unknown. |
+| `plan` | string | — | The plan's display name, e.g. `Max 5×` or `Ultra`: Claude's own `planDisplayName` when `~/.claude.json` has one, else named from the rate-limit tier. A name that only comes on one tier is dropped when the tier contradicts it (`Ultra` beside a non-20× tier is a stale name after a downgrade), and the tier names the plan instead. `—` when unknown. |
 | `monthlyPriceUSD` | number | USD | What the user pays per billing cycle, as set in Settings (seeded from the plan). 0 when unknown. |
 | `creditSpentUSD` | number | USD | Usage credits spent this cycle, as entered in Settings. |
 | `creditLimitUSD` | number | USD | The monthly usage-credit limit, as entered. |

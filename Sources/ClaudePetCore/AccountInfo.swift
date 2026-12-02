@@ -25,14 +25,30 @@ public struct AccountPlan: Sendable, Equatable {
     /// only, and Claude Desktop's "Plan usage limits · Ultra" card lists only the weekly limit.
     static let plansWithoutSessionLimit: Set<String> = ["ultra"]
 
+    /// Plan names that only ever come on one tier, as the fragment `plan(forTier:)` matches on.
+    /// The two can disagree: after a downgrade from Ultra to Max 5× (2026-12-02) `~/.claude.json`
+    /// still held `planDisplayName` "Ultra", with a `profileFetchedAt` a day old, beside a
+    /// `default_claude_max_5x` tier that was already current. A name that contradicts its tier is
+    /// that stale name, so the tier names the plan and keeps its session limit. Ultra was measured
+    /// on `default_claude_max_20x`.
+    static let tierForPlanName: [String: String] = ["ultra": "max_20"]
+
     /// The tier sets budgets and price; Claude's own `planDisplayName` names the plan when present,
     /// because the tier can't tell Ultra from Max 20× (both are `default_claude_max_20x`). No local
     /// file states Ultra's price or caps, so those stay the tier's estimates. When Claude's name is
     /// a prefix of the tier's ("Max" for "Max 20×") the tier's is kept: it says strictly more.
+    /// A name in `tierForPlanName` is ignored only when the tier names a different plan this code
+    /// knows. An empty tier, or one `plan(forTier:)` doesn't recognise (it falls back to the raw
+    /// string, $0 and a session limit), says nothing about the name, so the name stands: a future
+    /// Ultra-only tier spelling must not bring back a 5h gauge against a cap that doesn't exist.
+    /// Names outside the table are taken as they are.
     static func plan(forTier tier: String, planDisplayName: String?) -> AccountPlan {
         var plan = plan(forTier: tier)
         guard let name = planDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines),
               !name.isEmpty else { return plan }
+        let tierIsKnown = !tier.isEmpty && plan.displayName != tier
+        if let expected = tierForPlanName[name.lowercased()], tierIsKnown,
+           !tier.lowercased().contains(expected) { return plan }
         if !plan.displayName.lowercased().hasPrefix(name.lowercased()) { plan.displayName = name }
         plan.hasSessionLimit = !plansWithoutSessionLimit.contains(name.lowercased())
         return plan
