@@ -11,6 +11,10 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   In the landscape widget's narrower left column the header's figures stack under "Today" instead
   of sitting in two rows, so both columns keep their old widths. The dashboard's mascot is
   unchanged.
+- **Each Codex gauge's caption sits on one row**, like the Weekly gauge's: what the window holds
+  on the left, the reset (or when Codex last ran) on the right. It wraps to a second line only
+  when the two don't fit. A Codex reading more than a day old now says "last used 2d ago" rather
+  than a bare "2d ago", which read like a reset time.
 
 ### Added
 - **ClaudePet publishes a live snapshot for Claude Desktop.** The running app writes

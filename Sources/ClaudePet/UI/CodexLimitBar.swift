@@ -86,37 +86,26 @@ struct CodexLimitBar: View {
             }
             .frame(height: barThickness * scale)
 
-            // Two lines, not one — same split as `BudgetGauge`'s 5h row. A single `HStack` with the
-            // used-tokens text and the reset both fighting for room truncated the left text ("240.7k
-            // work used this wi…") once Codex's own numbers ran longer than Claude's.
-            VStack(alignment: .leading, spacing: 2) {
+            // One row when both fit, like the Weekly row above; two lines only when they don't. A
+            // single fixed row truncated the left text ("240.7k work used this wi…") once Codex's
+            // own numbers ran longer than Claude's, and the dashboard's side-by-side halves are
+            // narrower still. `ViewThatFits` measures the whole row against the real strings, so
+            // whichever reading is on screen picks its own form. The two-line form truncates
+            // rather than overflowing, so as the last child it always fits.
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: 4) {
-                    if limit.hasReset {
-                        // Same word the Claude 5h row uses when nothing is running in its window.
-                        Text("idle — window reset")
-                    } else if let tokens = limit.tokensUsed {
-                        // "this week" only when the window actually is a week. Codex reported a
-                        // 5-hour window until 2026-07-14 and the format still carries one.
-                        //
-                        // "work" is spelled out rather than taken from `tokenBasisLabel`: this count
-                        // is always cache-excluded, while the Claude rows follow the user's basis.
-                        // Naming its own unit is what keeps it honest when they diverge — under
-                        // `.total` the row above reads "total" and no false comparison is offered.
-                        Text("\(Format.tokens(tokens)) work used this "
-                             + "\(limit.windowMinutes >= 1440 ? "week" : "window")")
-                    }
+                    usedText
                     Spacer()
+                    whenText
                 }
-                HStack(spacing: 4) {
-                    Spacer()
-                    if showsReset {
-                        TimelineView(.periodic(from: .now, by: 60)) { context in
-                            Text("resets in \(Format.durationLong(limit.resetsAt.timeIntervalSince(context.date)))")
-                        }
-                    } else if limit.hasReset {
-                        Text("last used \(Format.relativeAge(from: limit.recordedAt))")
-                    } else {
-                        Text(Format.relativeAge(from: limit.recordedAt))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        usedText
+                        Spacer()
+                    }
+                    HStack(spacing: 4) {
+                        Spacer()
+                        whenText
                     }
                 }
             }
@@ -125,6 +114,38 @@ struct CodexLimitBar: View {
             .lineLimit(1)
         }
         .help(help)
+    }
+
+    /// The left caption: what this window holds.
+    @ViewBuilder private var usedText: some View {
+        if limit.hasReset {
+            // Same word the Claude 5h row uses when nothing is running in its window.
+            Text("idle — window reset")
+        } else if let tokens = limit.tokensUsed {
+            // "this week" only when the window actually is a week. Codex reported a 5-hour window
+            // until 2026-07-14 and the format still carries one.
+            //
+            // "work" is spelled out rather than taken from `tokenBasisLabel`: this count is always
+            // cache-excluded, while the Claude rows follow the user's basis. Naming its own unit is
+            // what keeps it honest when they diverge — under `.total` the row above reads "total"
+            // and no false comparison is offered.
+            Text("\(Format.tokens(tokens)) work used this "
+                 + "\(limit.windowMinutes >= 1440 ? "week" : "window")")
+        }
+    }
+
+    /// The right caption: the reset while the reading still describes the current window, otherwise
+    /// when Codex last ran. `recordedAt` is the last time Codex reported this window, and Codex only
+    /// reports while it runs, so the age is "last used" whether or not the window has reset since —
+    /// a bare age in the reset's place reads as a reset time.
+    @ViewBuilder private var whenText: some View {
+        if showsReset {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                Text("resets in \(Format.durationLong(limit.resetsAt.timeIntervalSince(context.date)))")
+            }
+        } else {
+            Text("last used \(Format.relativeAge(from: limit.recordedAt))")
+        }
     }
 }
 
