@@ -104,7 +104,9 @@ struct ContentView: View {
             vDivider
 
             VStack(alignment: .leading, spacing: 9 * scale) {
-                BudgetGauge()
+                // A plan with no 5-hour limit (Ultra) gets no 5h gauge: it would divide by a cap
+                // that doesn't exist. `MetricsStore.hasSessionLimit`.
+                if metrics.hasSessionLimit { BudgetGauge() }
                 WeeklyLimitBar()
                 CodexLimitBars()
                 DailyPaceView()
@@ -123,7 +125,7 @@ struct ContentView: View {
             header(scale: scale)
             separator
             VStack(alignment: .leading, spacing: 9 * scale) {
-                BudgetGauge()
+                if metrics.hasSessionLimit { BudgetGauge() }
                 WeeklyLimitBar()
                 CodexLimitBars()
                 DailyPaceView()
@@ -147,7 +149,8 @@ struct ContentView: View {
             // Three layers: sky behind, ground under the feet, pet in front. Pet and ground share
             // one 16×16 lattice in this `pet` box so their rows align exactly; the sky is a taller
             // 16×22 grid in the `sky` box, deliberately, so it opens out above the pet.
-            // The pet and its sky are the 5h session; the ground beneath is the week.
+            // The pet and its sky are the 5h session (the week, on a plan with no 5h limit); the
+            // ground beneath is the week.
             ZStack(alignment: .bottom) {
                 if metrics.weatherEffectsEnabled {
                     WeatherView(width: pet, height: sky, engine: weatherEngine)   // sky overhead

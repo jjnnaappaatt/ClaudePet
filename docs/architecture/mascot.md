@@ -12,6 +12,11 @@ the ground under its feet is the **week**:
   thing. It used to read `max(5h, weekly)`, which meant a stormy pet could be caused by either limit
   with no way to tell which. Don't fold weekly back in; that makes the ground redundant and the face
   ambiguous again (`MascotEmotionTests` pins both directions).
+- **Except on a plan with no 5h limit** (`MetricsStore.hasSessionLimit`, false on Ultra): there the
+  5h fraction divides by a cap that doesn't exist, so the face reads the weekly gauge, the only limit
+  the account has, and ground and face agree. It still sleeps with no session running. The widget
+  and dashboard draw no 5h gauge then, and live.json writes `fiveHour.limited: false`
+  (`PlanLimitTests`).
 - `GroundCondition` is the weekly fraction as terrain, drawn from `GroundArt` into its own matrix.
   Terrain suits the slower clock: a session resets several times a day, a week once.
 

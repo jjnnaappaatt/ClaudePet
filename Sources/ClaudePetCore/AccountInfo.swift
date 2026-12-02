@@ -5,17 +5,38 @@ import Foundation
 /// tier-scaled estimates the user can edit/calibrate.
 public struct AccountPlan: Sendable, Equatable {
     public let tier: String          // raw, e.g. "default_claude_max_5x"
-    public let displayName: String   // "Max 5×"
+    public var displayName: String   // "Max 5×", or Claude's own `planDisplayName` ("Ultra")
     public let tokenBudget: Int      // suggested work-token budget per 5h block
     public let costBudget: Double    // suggested notional $ budget per 5h block
     public let weeklyTokenBudget: Int
     public let weeklyCostBudget: Double
     public let monthlyPrice: Double   // standard US subscription price you actually pay
+    /// False for a plan Claude enforces no 5-hour session limit on, so the app draws no 5h gauge.
+    /// Only `planDisplayName` can say so: Ultra shares its rate-limit tier with Max 20×.
+    public var hasSessionLimit = true
 
     public static let unknown = AccountPlan(tier: "", displayName: "—",
                                             tokenBudget: 800_000, costBudget: 60,
                                             weeklyTokenBudget: 8_000_000, weeklyCostBudget: 600,
                                             monthlyPrice: 0)
+
+    /// Plans with a weekly limit only. Measured on an Ultra account (2026-12-02): the statusline
+    /// cache's `five_hour` is null while `seven_day` is set, its `limits` array holds weekly kinds
+    /// only, and Claude Desktop's "Plan usage limits · Ultra" card lists only the weekly limit.
+    static let plansWithoutSessionLimit: Set<String> = ["ultra"]
+
+    /// The tier sets budgets and price; Claude's own `planDisplayName` names the plan when present,
+    /// because the tier can't tell Ultra from Max 20× (both are `default_claude_max_20x`). No local
+    /// file states Ultra's price or caps, so those stay the tier's estimates. When Claude's name is
+    /// a prefix of the tier's ("Max" for "Max 20×") the tier's is kept: it says strictly more.
+    static func plan(forTier tier: String, planDisplayName: String?) -> AccountPlan {
+        var plan = plan(forTier: tier)
+        guard let name = planDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return plan }
+        if !plan.displayName.lowercased().hasPrefix(name.lowercased()) { plan.displayName = name }
+        plan.hasSessionLimit = !plansWithoutSessionLimit.contains(name.lowercased())
+        return plan
+    }
 
     static func plan(forTier tier: String) -> AccountPlan {
         // Budgets calibrated against real Max 5× usage; other tiers scale. Editable + a
@@ -59,7 +80,8 @@ public struct AccountInfo: Sendable, Equatable {
         // Extra usage (overage) is on unless a disabled-reason is recorded.
         let reason = obj["cachedExtraUsageDisabledReason"] as? String
         let extraEnabled = (reason ?? "").isEmpty
-        return AccountInfo(plan: AccountPlan.plan(forTier: tier),
+        return AccountInfo(plan: AccountPlan.plan(forTier: tier,
+                                                  planDisplayName: oauth["planDisplayName"] as? String),
                            subscriptionStart: start, extraUsageEnabled: extraEnabled)
     }
 

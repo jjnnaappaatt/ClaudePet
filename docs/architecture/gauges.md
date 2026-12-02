@@ -106,6 +106,12 @@ Four traps this code already handles — don't undo them:
   which recomputes. And clear `autoBudgetFromPlan`, or `init` re-mirrors the plan estimate over the
   stored budgets on next launch.
 
+**A plan can have no 5h limit.** Ultra shares `default_claude_max_20x` with Max 20×, so only
+`planDisplayName` in `~/.claude.json` tells them apart (`AccountPlan.plan(forTier:planDisplayName:)`);
+Ultra's statusline cache has `five_hour: null`. `hasSessionLimit(now:)` is the plan's flag OR a usable
+server 5h reading, and only decides whether the 5h gauge is drawn and what the pet reads: the 5h
+value chain above still runs, so live.json's `fiveHour` keeps its estimate for older readers.
+
 `MetricsStore.statuslineCachePath` defaults to the **real** `/tmp/claude` file, so any test that
 asserts a budget must go through `TestSupport.store(defaults:)` — otherwise it passes or fails by
 time of day, on the developer's own live usage.

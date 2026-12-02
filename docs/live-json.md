@@ -43,9 +43,13 @@ still between real changes. A reader computes countdowns from `resetsAt`.
 - **Absent block = older writer.** A ClaudePet that knows a block always writes it, as an explicit
   `null` or `[]` when it has no data. A block missing from the file means the running ClaudePet is
   older than the reader: hide that section rather than drawing it empty. `version` stays `1`;
-  the gauges' `caption`, every top-level block from `todayByModel` down, `deviceTempC`,
-  `deviceCPUPercent` and `mascot.animation` were added under it. Without `mascot.animation`, draw
-  the static `grid` and `sky`.
+  the gauges' `caption` and `limited`, every top-level block from `todayByModel` down,
+  `deviceTempC`, `deviceCPUPercent` and `mascot.animation` were added under it. Without
+  `mascot.animation`, draw the static `grid` and `sky`. Without `limited`, draw both gauges.
+- **No-limit rule.** When a gauge's `limited` is `false`, the account's plan has no such limit
+  (today: `fiveHour` on Ultra, which has a weekly limit only). Draw no gauge for it, as the widget
+  does. Its other fields are still written, as the local estimate, so an older reader that ignores
+  `limited` draws what it drew before.
 
 ## Privacy
 
@@ -66,7 +70,7 @@ Epochs are integer seconds since 1970 UTC, rounded down. Fractions are 0…1.
 | `version` | integer | — | Contract version. `1` for this page. |
 | `generatedAt` | integer | epoch s | When this snapshot was built. Drives the alive rule. |
 | `validUntil` | integer | epoch s | ClaudePet's next forced recompute: the earliest instant a figure could change with no new data (an hour, day, window or cycle boundary). Not a liveness deadline; use `generatedAt` for that. |
-| `fiveHour` | Gauge | — | The 5-hour session gauge. |
+| `fiveHour` | Gauge | — | The 5-hour session gauge. `limited` is false on a plan with no 5-hour limit. |
 | `weekly` | Gauge | — | The weekly gauge. Independent of `fiveHour` in every field. |
 | `today` | Today | — | Today's tokens and the settings that shape them. |
 | `cost` | Cost | — | Notional spend. |
@@ -94,6 +98,7 @@ notional API-equivalent, cache-inclusive, as in Cost. Local days are epochs of l
 
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
+| `limited` | boolean | — | True when the account's plan enforces this window. False only for `fiveHour` on a plan without a 5-hour limit (Ultra, named by `planDisplayName` in `~/.claude.json`), unless Claude itself reports a usable 5-hour window. The widget draws no gauge when it is false, and a reader shouldn't either. Always true for `weekly`. |
 | `fraction` | number | 0…1 | How full the gauge is, as the widget draws it. |
 | `resetsAt` | integer or null | epoch s | When the window resets: Claude's own reset when `source` is `server`, else ClaudePet's local window end. Null when the 5h gauge has no active session. |
 | `source` | string | — | Where `fraction` comes from, in resolution order: `server` (Claude's real %, from a fresh statusline cache whose window hasn't reset), `fitted` (used ÷ a budget back-solved from Claude's % within the last 14 days, in the unit shown, and not edited by hand since, whether Budget source is Auto or Custom), `anchor` (used ÷ a budget from your own completed windows, which runs high), `plan` (used ÷ a tier-scaled plan estimate), `custom` (used ÷ the stored budget when ClaudePet can't show it is an untouched fit in the unit shown: a budget you typed in, a fit you later edited by hand, a fit made in the other unit, or, under Custom only, a fit older than 14 days; under Auto an expired fit falls to `anchor` or `plan`). Editing a gauge's budget by hand turns that gauge alone from `fitted` to `custom`; the next fit turns it back. |
@@ -161,7 +166,7 @@ All amounts are **notional API-equivalent** USD at list prices, always cache-inc
 
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
-| `emotion` | string | — | The pet's mood, from the 5h gauge: `sleeping` (no session), `celebrating`, `happy`, `content`, `neutral`, `focused`, `worried`, `alarmed`, `exhausted`, emptiest to fullest. |
+| `emotion` | string | — | The pet's mood, from the 5h gauge, or from the weekly gauge when `fiveHour.limited` is false: `sleeping` (no session), `celebrating`, `happy`, `content`, `neutral`, `focused`, `worried`, `alarmed`, `exhausted`, emptiest to fullest. |
 | `ground` | string | — | The terrain, from the weekly gauge: `lush`, `grassy`, `dry`, `sparse`, `cracked`, emptiest to fullest. |
 | `weather` | string | — | The sky, from the mood: `clearSky`, `sunny`, `partlyCloudy`, `cloudy`, `overcast`, `drizzle`, `storm`, `heavyStorm`. Present even when `sky` is null. |
 | `grid` | 16 arrays of 16 integers | palette index | Pet and ground on one lattice, rows top to bottom. The static resting face for `emotion`, never an animation frame or the user's custom images; the pet wins a shared cell (they never share one). 0 is transparent. |
@@ -282,7 +287,7 @@ The widget's billing line shows the API value as a multiple of what was paid: `c
 
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
-| `plan` | string | — | The plan's display name, e.g. `Max 5×`. `—` when unknown. |
+| `plan` | string | — | The plan's display name, e.g. `Max 5×` or `Ultra`: Claude's own `planDisplayName` when `~/.claude.json` has one, else named from the rate-limit tier. `—` when unknown. |
 | `monthlyPriceUSD` | number | USD | What the user pays per billing cycle, as set in Settings (seeded from the plan). 0 when unknown. |
 | `creditSpentUSD` | number | USD | Usage credits spent this cycle, as entered in Settings. |
 | `creditLimitUSD` | number | USD | The monthly usage-credit limit, as entered. |
