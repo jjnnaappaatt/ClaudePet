@@ -143,8 +143,13 @@ struct ContentView: View {
     }
 
     private func header(scale: CGFloat) -> some View {
-        let pet = 64 * scale
-        let sky = 88 * scale          // taller than the pet → open sky above it
+        // 6pt a cell at scale 1: 1.5× the old 4pt. The boxes are sized from a whole cell because
+        // `PixelMatrixRenderer` floors the cell size: a box that isn't a whole number of cells
+        // doesn't blur, it centres the art and leaves a margin, lifting the ground off the header's
+        // bottom and the sky off the pet's lattice (at 115% `6 × scale` is 6.9, drawn as 6).
+        let cell = max(1, (6 * scale).rounded(.down))
+        let pet = 16 * cell
+        let sky = 22 * cell           // taller than the pet → open sky above it
         return HStack(alignment: .top, spacing: 11 * scale) {
             // Three layers: sky behind, ground under the feet, pet in front. Pet and ground share
             // one 16×16 lattice in this `pet` box so their rows align exactly; the sky is a taller

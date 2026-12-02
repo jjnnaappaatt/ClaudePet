@@ -17,48 +17,100 @@ struct StatsHeaderView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5 * scale) {
-                Text("Today")
-                    .scaledFont(11, weight: .semibold)
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                Text(metrics.plan.displayName)
-                    .scaledFont(8.5, weight: .bold)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 5 * scale)
-                    .padding(.vertical, 1.5 * scale)
-                    .background(Theme.claudeCoral.opacity(0.20), in: Capsule())
-                    .foregroundStyle(Theme.claudeCoral)
-                Spacer()
-                Text("~" + Format.currency(metrics.today.costUSD))
-                    .scaledFont(21, weight: .bold, design: .rounded)
-                    .foregroundStyle(Theme.claudeCoral)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .help("Notional API-equivalent cost (estimate) — on a subscription you don't pay per token. The token counts below are exact (read from Claude's transcripts).")
+        // Two layouts, widest first. The 1.5× widget mascot left the header too narrow for the
+        // first in the landscape card: its top row is all fixed-size text, so the header became the
+        // left column's minimum width and the `HStack` took ~38pt from the right column, dropping
+        // its billing countdown. The stacked form puts the cost and the device readout on lines of
+        // their own; the mascot's taller sky leaves the height for them. It is the narrower, so as
+        // `ViewThatFits`' last child it is the one that always fits.
+        ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5 * scale) {
+                    todayLabel
+                    planPill
+                    Spacer()
+                    cost
+                }
+                // The device readout fills the trailing side under the cost, one figure per line —
+                // the space beside figures that are only ever left-aligned. Three lines against the
+                // two token rows, so it gets its own column rather than sharing their baselines. The
+                // dashboard uses this same layout: it used to put work and cache on one line to save
+                // height, but that line set the column's minimum width, and the readout's three
+                // lines are what set the height now either way.
+                HStack(alignment: .center, spacing: 4 * scale) {
+                    tokenFigures
+                    Spacer(minLength: 4 * scale)
+                    VStack(alignment: .trailing, spacing: 1 * scale) {
+                        temperature
+                        pressure
+                        cpu
+                    }
+                    .help(Self.deviceHelp)
+                }
             }
-            // The device readout fills the trailing side under the cost, one figure per line —
-            // the space beside figures that are only ever left-aligned. Three lines against the
-            // two token rows, so it gets its own column rather than sharing their baselines. The
-            // dashboard uses this same layout: it used to put work and cache on one line to save
-            // height, but that line set the column's minimum width, and the readout's three lines
-            // are what set the height now either way.
-            HStack(alignment: .center, spacing: 4 * scale) {
-                VStack(alignment: .leading, spacing: 2) {
-                    workFigure.help(tokenCountHelp)
-                    cacheFigure.help(Self.cacheHelp)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5 * scale) {
+                    todayLabel
+                    planPill
                 }
-                Spacer(minLength: 4 * scale)
-                VStack(alignment: .trailing, spacing: 1 * scale) {
-                    temperature
-                    pressure
-                    cpu
+                cost
+                tokenFigures
+                // The readout's width swings with its labels: "Fair" is the narrowest pressure, and
+                // "Nominal" (an idle Mac), "Serious", "Critical" or a three-digit °C made the one-line
+                // row wider than the landscape column, the same divider shift as above. So the row
+                // breaks before CPU when it doesn't fit; the two-line form is this one's minimum.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6 * scale) {
+                        temperature
+                        pressure
+                        cpu
+                    }
+                    VStack(alignment: .leading, spacing: 1 * scale) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6 * scale) {
+                            temperature
+                            pressure
+                        }
+                        cpu
+                    }
                 }
+                .padding(.top, 2 * scale)
                 .help(Self.deviceHelp)
             }
+        }
+    }
+
+    private var todayLabel: some View {
+        Text("Today")
+            .scaledFont(11, weight: .semibold)
+            .foregroundStyle(Theme.textSecondary)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private var planPill: some View {
+        Text(metrics.plan.displayName)
+            .scaledFont(8.5, weight: .bold)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 5 * scale)
+            .padding(.vertical, 1.5 * scale)
+            .background(Theme.claudeCoral.opacity(0.20), in: Capsule())
+            .foregroundStyle(Theme.claudeCoral)
+    }
+
+    private var cost: some View {
+        Text("~" + Format.currency(metrics.today.costUSD))
+            .scaledFont(21, weight: .bold, design: .rounded)
+            .foregroundStyle(Theme.claudeCoral)
+            .lineLimit(1)
+            .fixedSize()
+            .help("Notional API-equivalent cost (estimate) — on a subscription you don't pay per token. The token counts below are exact (read from Claude's transcripts).")
+    }
+
+    private var tokenFigures: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            workFigure.help(tokenCountHelp)
+            cacheFigure.help(Self.cacheHelp)
         }
     }
 

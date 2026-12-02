@@ -5,6 +5,13 @@ All notable changes to ClaudePet are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Changed
+- **The widget's mascot is 1.5× larger.** The pet, its sky and its ground are drawn at 6pt a
+  cell instead of 4pt (still whole points, so the pixel art stays crisp); the header grows to fit.
+  In the landscape widget's narrower left column the header's figures stack under "Today" instead
+  of sitting in two rows, so both columns keep their old widths. The dashboard's mascot is
+  unchanged.
+
 ### Added
 - **ClaudePet publishes a live snapshot for Claude Desktop.** The running app writes
   `~/.claude/claudepet/live.json` (both gauges with their source, today, cost, Codex and the mascot
