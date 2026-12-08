@@ -1686,6 +1686,37 @@ public final class MetricsStore {
     /// Relative age of the statusline cache ("2m ago"), or nil if no cache was read.
     public var serverDataAge: String? { serverUsage.map { Format.relativeAge(from: $0.asOf) } }
 
+    /// What a gauge's live badge shows. The statusline only rewrites its cache while a terminal
+    /// session renders it, so a cache inside `serverDataMaxAge` can still lag Claude's real figure by
+    /// several points (`aging`), and one past it is dropped for the estimate (`stale`). Both carry the
+    /// age so the lag is visible, and both are clickable to re-read the file.
+    public enum LiveBadge: Equatable {
+        case none                  // live data off, or no cache file at all
+        case live                  // fresh: under `badgeAgeThreshold`
+        case aging(age: String)    // still trusted, but old enough to lag
+        case stale(age: String)    // past `serverDataMaxAge`; the gauge shows the estimate
+    }
+
+    public static let badgeAgeThreshold: TimeInterval = 5 * 60
+
+    /// `serverDriven` is that gauge's own flag: a fresh cache whose window has reset drives neither.
+    public func liveBadge(serverDriven: Bool, now: Date = Date()) -> LiveBadge {
+        guard useStatuslineData, let usage = serverUsage else { return .none }
+        let age = Format.relativeAge(from: usage.asOf, now: now)
+        if !usage.isFresh(now: now, maxAge: Self.serverDataMaxAge) { return .stale(age: age) }
+        guard serverDriven else { return .none }
+        return now.timeIntervalSince(usage.asOf) >= Self.badgeAgeThreshold ? .aging(age: age) : .live
+    }
+
+    /// Re-read the statusline cache now instead of on the next tick. Still local only: ClaudePet
+    /// cannot make the statusline write a fresher file, so if this returns false the user has to run
+    /// a terminal Claude Code session. Returns whether the 5h or weekly gauge is now Claude's figure.
+    @discardableResult
+    public func reconnectLiveUsage(now: Date = Date()) -> Bool {
+        recompute(now: now)
+        return serverLimit(.block, now: now) != nil || serverLimit(.weekly, now: now) != nil
+    }
+
     /// 5h reset moment — Claude's real reset when server-driven, else the local block end.
     public var blockResetDate: Date? { resetDate(.block) }
     /// Weekly reset moment — Claude's real reset when server-driven, else the local window end.

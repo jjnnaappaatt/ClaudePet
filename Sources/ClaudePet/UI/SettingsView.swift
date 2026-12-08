@@ -75,8 +75,17 @@ struct SettingsView: View {
                 if metrics.useStatuslineData {
                     if metrics.serverDriven5h || metrics.serverDriven7d {
                         caption("Live data found\(metrics.serverDataAge.map { " (as of \($0))" } ?? "") — the 5h & weekly gauges show Claude's real numbers. ClaudePet reads only the statusline's local cache file; it never touches your token or the network.")
+                    } else if let age = metrics.serverDataAge {
+                        // A cache file exists but is past serverDataMaxAge: the statusline is installed and
+                        // just isn't running (it only writes while a terminal session renders it).
+                        caption("Live data is stale — the statusline last wrote its cache \(age). Send a message in a terminal Claude Code session to refresh it. Until then the gauges use the estimate below.")
                     } else {
                         caption("No live data yet. Install & run claude-statusline (it writes a local cache); the gauges then switch to Claude's real numbers. Until then they use the estimate below. ClaudePet never reads your token or makes network calls.")
+                    }
+                    HStack {
+                        Button("Reconnect to live usage") { metrics.reconnectLiveUsage() }
+                            .help("Re-read the statusline's cache file now instead of on the next 30s tick.")
+                        Spacer()
                     }
                 }
                 Divider()

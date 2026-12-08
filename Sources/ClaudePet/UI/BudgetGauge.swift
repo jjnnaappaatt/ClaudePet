@@ -50,12 +50,7 @@ struct BudgetGauge: View {
             HStack {
                 Text("5h current session").scaledFont(10, weight: .semibold)
                     .foregroundStyle(Theme.textSecondary)
-                if metrics.serverDriven5h {
-                    Text("live").scaledFont(7.5, weight: .bold)
-                        .padding(.horizontal, 3).padding(.vertical, 0.5)
-                        .background(Theme.claudeCoral.opacity(0.22), in: Capsule())
-                        .foregroundStyle(Theme.claudeCoral)
-                }
+                LiveBadgeView(serverDriven: metrics.serverDriven5h, tint: Theme.claudeCoral)
                 Spacer()
                 Text("\(metrics.serverDriven5h ? "" : "~")\(Int((fraction * 100).rounded()))%")
                     .scaledFont(10, weight: .semibold, design: .rounded)
