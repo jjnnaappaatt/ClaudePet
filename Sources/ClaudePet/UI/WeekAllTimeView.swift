@@ -48,6 +48,7 @@ struct WeekAllTimeView: View {
                 }
             }
             Spacer(minLength: 4)
+            RefreshButton()
             if showsLayoutButton {
                 Button(action: toggleLayout) {
                     // Shows the layout you're IN, not the one you'd switch to — same reading as
