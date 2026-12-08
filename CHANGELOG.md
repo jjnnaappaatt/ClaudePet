@@ -9,8 +9,9 @@ All notable changes to ClaudePet are documented here. Format loosely follows
 - **The live badge shows how old Claude's reading is, and re-reads it on click.** The statusline
   only refreshes its cache while a terminal Claude Code session runs, so a "live" gauge could lag
   Claude's own % by several points for up to 30 minutes. From 5 minutes old the badge reads its age
-  ("26m ↻"); past 30 it reads "stale 2h ↻" while the gauge shows the estimate. Clicking either
-  re-reads the cache at once. Settings has a matching "Reconnect to live usage" button, and its
+  ("26m"); past 30 it reads "stale 2h" while the gauge shows the estimate. A ↻ beside the
+  footer's buttons re-reads everything at once (the logs, the statusline cache and Codex) and shows
+  a check mark when done. Settings has a matching "Reconnect to live usage" button, and its
   caption now says the cache is stale, and how old, instead of asking you to install the statusline.
 - **The widget's mascot is 1.5× larger.** The pet, its sky and its ground are drawn at 6pt a
   cell instead of 4pt (still whole points, so the pixel art stays crisp); the header grows to fit.
