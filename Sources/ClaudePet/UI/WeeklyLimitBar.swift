@@ -50,12 +50,7 @@ struct WeeklyLimitBar: View {
             HStack {
                 Text("Weekly (all models)").scaledFont(10, weight: .semibold)
                     .foregroundStyle(Theme.textSecondary)
-                if metrics.serverDriven7d {
-                    Text("live").scaledFont(7.5, weight: .bold)
-                        .padding(.horizontal, 3).padding(.vertical, 0.5)
-                        .background(Theme.highlight.opacity(0.22), in: Capsule())
-                        .foregroundStyle(Theme.highlight)
-                }
+                LiveBadgeView(serverDriven: metrics.serverDriven7d, tint: Theme.highlight)
                 Spacer()
                 Text("\(metrics.serverDriven7d ? "" : "~")\(Int((fraction * 100).rounded()))%")
                     .scaledFont(10, weight: .semibold, design: .rounded)
