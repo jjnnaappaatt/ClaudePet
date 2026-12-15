@@ -73,7 +73,10 @@ struct CodexLimitBar: View {
                 Text(label).scaledFont(10, weight: .semibold)
                     .foregroundStyle(textTier)
                 Spacer()
-                Text("\(Int((limit.fraction * 100).rounded()))%")
+                // Age beside the number once it may have moved: Codex's app reads its server, this
+                // reads the last rollout snapshot, so the two can differ until Codex next runs.
+                Text("\(Int((limit.fraction * 100).rounded()))%"
+                     + (limit.isLagging() ? " · \(Format.relativeAge(from: limit.recordedAt))" : ""))
                     .scaledFont(10, weight: .semibold, design: .rounded)
                     .foregroundStyle(textTier)
             }

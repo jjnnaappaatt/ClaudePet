@@ -63,6 +63,18 @@ public struct CodexLimit: Sendable, Equatable {
     /// must not come out negative and read as fresher than live.
     public func age(now: Date = Date()) -> TimeInterval { max(0, now.timeIntervalSince(recordedAt)) }
 
+    /// Codex's own app asks its server for the percentage; this one only ever sees the last snapshot
+    /// Codex wrote into a rollout, which can trail the app by a whole turn (88% here while the app
+    /// said 100%). Past this age the number is flagged beside the percentage itself — `.live` only
+    /// means "under an hour", which is too coarse to tell a reader the figure may have moved.
+    public static let laggingAfter: TimeInterval = 300
+
+    /// True when the reading is old enough that the percentage may have moved since. Never for a
+    /// window that has reset: that row is a deliberate 0%, not a lagging snapshot.
+    public func isLagging(now: Date = Date()) -> Bool {
+        !hasReset && age(now: now) >= Self.laggingAfter
+    }
+
     public func freshness(now: Date = Date()) -> CodexFreshness {
         let a = age(now: now)
         if a < 3600 { return .live }

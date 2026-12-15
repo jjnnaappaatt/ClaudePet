@@ -153,6 +153,13 @@ private func row(window: Int, pct: Double, resets: Date, recorded: Date) -> Stri
         #expect(limit(ageSeconds: 86_460, now: now).freshness(now: now) == .ancient) // 24h01m
     }
 
+    @Test func laggingFlagsFromFiveMinutesAndNeverForAReset() {
+        let now = Date(timeIntervalSince1970: 1_786_400_000)
+        #expect(limit(ageSeconds: 299, now: now).isLagging(now: now) == false)
+        #expect(limit(ageSeconds: 300, now: now).isLagging(now: now))
+        #expect(limit(ageSeconds: 300, now: now).asReset().isLagging(now: now) == false)
+    }
+
     /// A record stamped ahead of the clock must not read as fresher than live, or come out negative.
     @Test func futureRecordClampsToZeroAge() {
         let now = Date(timeIntervalSince1970: 1_786_400_000)
