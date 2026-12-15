@@ -68,6 +68,16 @@ struct SettingsView: View {
                 }
             } header: { Text("5-hour & weekly budget") }
 
+            // MARK: Codex
+            Section {
+                Toggle("Ask Codex for its live usage", isOn: $metrics.codexLiveEnabled)
+                    .onChange(of: metrics.codexLiveEnabled) {
+                        persist()
+                        metrics.refreshCodexLive(force: true)
+                    }
+                caption("Codex's session files lag its own app by up to a turn. This starts your own `codex app-server` once a minute and asks it for the quota; Codex contacts its server with its own login. ClaudePet opens no connection and never reads your token. Off by default; with it off the Codex rows come from the session files.")
+            } header: { Text("Codex") }
+
             // MARK: Calibration
             Section {
                 Toggle("Use Claude's live usage (from statusline)", isOn: $metrics.useStatuslineData)

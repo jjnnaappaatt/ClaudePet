@@ -89,6 +89,9 @@ public final class MetricsStore {
     public var creditBalance: Double = 0         // current usage-credit balance
     public var showOnAllSpaces = false           // join all Spaces (can cover fullscreen) vs this Space only
     public var sessionResetOffset: Double = 0    // seconds added to the 5h session window (reset calibration)
+    /// Ask `codex app-server` for Codex's live quota (see `CodexAppServerReader`). Off by default: it
+    /// is the one feature where a process ClaudePet starts reaches the network, with Codex's own login.
+    public var codexLiveEnabled = false
     public var weeklyResetWeekday = 2            // weekly reset day (Calendar: 1=Sun … 2=Mon … 7=Sat); default Monday
     public var weeklyResetHour = 15              // hour of the weekly reset, local 24h (default 3 PM)
     public var weeklyResetMinute = 0             // minute of the weekly reset, local
@@ -207,6 +210,16 @@ public final class MetricsStore {
     /// app with the whole suite still green. See `ScannerWiringTests`.
     private let scanner: UsageScanner
     private var watcher: FileWatcher?
+    /// The last live Codex answer and when it landed. A stale one is ignored (`codexLiveMaxAge`), so
+    /// a Codex that stops answering falls back to the rollouts rather than freezing on its last figure.
+    @ObservationIgnored private var codexLiveReading: (limits: [CodexLimit], at: Date)?
+    @ObservationIgnored private var codexLiveTask: Task<Void, Never>?
+    @ObservationIgnored private var codexLiveLastAttempt = Date.distantPast
+    @ObservationIgnored public var codexLiveFetch: @Sendable () -> [CodexLimit] = {
+        CodexAppServerReader.fetch()
+    }
+    static let codexLiveInterval: TimeInterval = 60
+    static let codexLiveMaxAge: TimeInterval = 600
     private var tick: Timer?                       // time-based recompute (rolls windows while idle)
     /// `@ObservationIgnored` so a scan delta can be merged in **in place**: an observed property is
     /// mutated through accessors that leave the buffer non-uniquely referenced, and the append would
@@ -387,6 +400,7 @@ public final class MetricsStore {
         if hasScannedFromDisk, now.timeIntervalSince(lastFullWalkAt) >= Self.fullWalkInterval {
             requestRefresh(.everything)        // recomputes itself when it lands
         }
+        refreshCodexLive(now: now)
         if recomputeIsDue(now: now) { recompute(now: now) }
         onTick.forEach { $0() }
     }
@@ -526,7 +540,11 @@ public final class MetricsStore {
         // Marked here rather than tested at render time so the array itself changes at the reset —
         // a view comparing `Date()` would not re-render until something else moved. Each `resetsAt`
         // is in `computeNextDeadline`, so the flip lands on time.
-        let codex = codexRollouts?.read() ?? []
+        var codex = codexRollouts?.read() ?? []
+        if codexLiveEnabled, let live = codexLiveReading,
+           now.timeIntervalSince(live.at) < Self.codexLiveMaxAge {
+            codex = CodexAppServerReader.merge(live: live.limits, rollouts: codex)
+        }
         codexUsage = (codex.isEmpty ? CodexUsageReader.read(path: codexUsageCachePath) : codex)
             .map { $0.isUsable(now: now) ? $0 : $0.asReset() }
         // Cheap (22 KB) and it only changes when Claude Code recomputes, so a plain re-read per
@@ -573,6 +591,7 @@ public final class MetricsStore {
         static let showOnAllSpaces = "showOnAllSpaces"
         static let sessionResetOffset = "sessionResetOffset"
         static let weeklyResetWeekday = "weeklyResetWeekday"
+        static let codexLiveEnabled = "codexLiveEnabled"
         static let weeklyResetHour = "weeklyResetHour"
         static let weeklyResetMinute = "weeklyResetMinute"
         static let billingCycleDayOverride = "billingCycleDayOverride"
@@ -645,6 +664,7 @@ public final class MetricsStore {
         if defaults.object(forKey: Key.creditBalance) != nil { creditBalance = defaults.double(forKey: Key.creditBalance) }
         if defaults.object(forKey: Key.showOnAllSpaces) != nil { showOnAllSpaces = defaults.bool(forKey: Key.showOnAllSpaces) }
         if defaults.object(forKey: Key.sessionResetOffset) != nil { sessionResetOffset = defaults.double(forKey: Key.sessionResetOffset) }
+        if defaults.object(forKey: Key.codexLiveEnabled) != nil { codexLiveEnabled = defaults.bool(forKey: Key.codexLiveEnabled) }
         if defaults.object(forKey: Key.weeklyResetWeekday) != nil { weeklyResetWeekday = defaults.integer(forKey: Key.weeklyResetWeekday) }
         if defaults.object(forKey: Key.weeklyResetHour) != nil { weeklyResetHour = defaults.integer(forKey: Key.weeklyResetHour) }
         if defaults.object(forKey: Key.weeklyResetMinute) != nil { weeklyResetMinute = defaults.integer(forKey: Key.weeklyResetMinute) }
@@ -717,6 +737,7 @@ public final class MetricsStore {
         defaults.set(creditBalance, forKey: Key.creditBalance)
         defaults.set(showOnAllSpaces, forKey: Key.showOnAllSpaces)
         defaults.set(sessionResetOffset, forKey: Key.sessionResetOffset)
+        defaults.set(codexLiveEnabled, forKey: Key.codexLiveEnabled)
         defaults.set(weeklyResetWeekday, forKey: Key.weeklyResetWeekday)
         defaults.set(weeklyResetHour, forKey: Key.weeklyResetHour)
         defaults.set(weeklyResetMinute, forKey: Key.weeklyResetMinute)
@@ -1708,11 +1729,33 @@ public final class MetricsStore {
         return now.timeIntervalSince(usage.asOf) >= Self.badgeAgeThreshold ? .aging(age: age) : .live
     }
 
+    /// Ask Codex for its live quota unless one request is already out or the last was under a minute
+    /// ago. The child process is slow to start, so it runs off the main actor and lands in
+    /// `applyCodexLive`. `force` is for the toggle and the reconnect button.
+    public func refreshCodexLive(now: Date = Date(), force: Bool = false) {
+        guard codexLiveEnabled, codexLiveTask == nil else { return }
+        guard force || now.timeIntervalSince(codexLiveLastAttempt) >= Self.codexLiveInterval else { return }
+        codexLiveLastAttempt = now
+        let fetch = codexLiveFetch
+        codexLiveTask = Task { [weak self] in
+            let limits = await Task.detached(priority: .utility) { fetch() }.value
+            self?.applyCodexLive(limits)
+        }
+    }
+
+    func applyCodexLive(_ limits: [CodexLimit], now: Date = Date()) {
+        codexLiveTask = nil
+        guard codexLiveEnabled, !limits.isEmpty else { return }
+        codexLiveReading = (limits, now)
+        recompute(now: now)
+    }
+
     /// Re-read the statusline cache now instead of on the next tick. Still local only: ClaudePet
     /// cannot make the statusline write a fresher file, so if this returns false the user has to run
     /// a terminal Claude Code session. Returns whether the 5h or weekly gauge is now Claude's figure.
     @discardableResult
     public func reconnectLiveUsage(now: Date = Date()) -> Bool {
+        refreshCodexLive(now: now, force: true)
         recompute(now: now)
         return serverLimit(.block, now: now) != nil || serverLimit(.weekly, now: now) != nil
     }

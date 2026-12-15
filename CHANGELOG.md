@@ -5,6 +5,14 @@ All notable changes to ClaudePet are documented here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- **Optional live Codex usage (Settings → Codex, off by default).** Codex's session files only hold the
+  percentage from its last turn, while its own app reads the server (88% here, 100% there), and no
+  local file carries the live figure. With the setting on, ClaudePet starts your `codex app-server`
+  once a minute and asks it for the quota over stdio. Codex does the network call with its own
+  login; ClaudePet opens no connection and never reads your token. The token counts still come from
+  the session files, and an answer older than 10 minutes falls back to them.
+
 ### Changed
 - **The live badge shows how old Claude's reading is, and re-reads it on click.** The statusline
   only refreshes its cache while a terminal Claude Code session runs, so a "live" gauge could lag
