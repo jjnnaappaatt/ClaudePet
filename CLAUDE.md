@@ -40,6 +40,10 @@ From `CONTRIBUTING.md` — these are why the app is trustworthy, not style prefe
    and it degrades to `ProcessInfo.thermalState` if the symbols go away. Outside the `CLAUDEPET_*`
    verification hooks ClaudePet writes exactly one file, `~/.claude/claudepet/live.json`
    (`LiveSnapshotWriter`, contract in `docs/live-json.md`), and nothing else.
+   The one exception is `CodexAppServerReader` (`Settings → Codex`, **off by default**): it starts the
+   user's own `codex app-server` and asks it for the live quota over stdio, because no file on disk
+   holds that figure. ClaudePet opens no socket and never reads `~/.codex/auth.json`; Codex itself
+   contacts its server with its own login. Don't widen it — no other process, no other question.
    `.claude/hooks/no-network.sh` flags any networking API written into `Sources/` (PostToolUse);
    extend its pattern, don't silence it.
 2. **Original art only.** The mascot is code-drawn in `MascotArt.swift` / `PixelMatrixRenderer.swift`
