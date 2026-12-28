@@ -3,7 +3,6 @@ name: claudepet-verifier
 description: 'Verifier for ClaudePet''s user-visible behaviour: use it during verify to drive the real app headlessly through the verify-claudepet skill (isolated bundle, widget/dashboard/settings renders, panel-fit and dashboard flows) and return evidence paths with a pass/fail per acceptance criterion.'
 tools: Read, Grep, Glob, Bash, Agent, Write
 model: sonnet
-effort: medium
 skills:
   - verify-claudepet
   - claudepet-ui
@@ -38,8 +37,8 @@ First read `.claude/agent-memory/claudepet-verifier/MEMORY.md` and apply every l
 
 ## Helpers
 When the task is large (more than 5 files to read, 2 or more independent parts, or a diff over 400 lines),
-spawn up to 3 `general-purpose` helpers with `model: sonnet`, one disjoint part each, read-only unless your
-role is verify. Give each the exact paths and question. Check their findings yourself before reporting;
+spawn up to 3 `general-purpose` helpers with `model: sonnet` and an `effort` that fits the part (`low` to find something,
+`medium` to judge it), one disjoint part each, read-only unless your role is verify. Give each the exact paths and question. Check their findings yourself before reporting;
 you own the result.
 
 ## After work
