@@ -45,7 +45,7 @@ struct StatsHeaderView: View {
                         pressure
                         cpu
                     }
-                    .help(Self.deviceHelp)
+                    .help(deviceHelp)
                 }
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -74,7 +74,7 @@ struct StatsHeaderView: View {
                     }
                 }
                 .padding(.top, 2 * scale)
-                .help(Self.deviceHelp)
+                .help(deviceHelp)
             }
         }
     }
@@ -150,7 +150,7 @@ struct StatsHeaderView: View {
     }
 
     @ViewBuilder private var cpu: some View {
-        if let p = device?.cpuPercent {
+        if let p = device?.systemCPUPercent {
             Text(Format.cpu(p))
                 .scaledFont(11.5)
                 .foregroundStyle(Theme.textTertiary)
@@ -158,10 +158,17 @@ struct StatsHeaderView: View {
         }
     }
 
-    private static let deviceHelp = "This Mac: the hottest SoC die sensor, macOS's thermal state "
-        + "(Nominal → Fair → Serious → Critical; above Nominal the system starts slowing down), and "
-        + "ClaudePet's own CPU use averaged over the last 15 seconds — 100% would be one full core. "
-        + "Read locally from the Mac's sensors; nothing leaves the machine."
+    private var deviceHelp: String {
+        var s = "This Mac: CPU temperature, macOS's thermal state "
+            + "(Nominal → Fair → Serious → Critical; above Nominal the system starts slowing down), and "
+            + "the whole Mac's CPU use over the last 15 seconds. Read from macmon when it is installed, "
+            + "else from the Mac's own sensors; nothing leaves the machine."
+        if let d = device, let used = d.memoryUsedBytes, let total = d.memoryTotalBytes {
+            s += "\n" + Format.memory(used: used, total: total)
+        }
+        if let own = device?.cpuPercent { s += "\nClaudePet itself: \(Format.cpu(own)) of one core" }
+        return s
+    }
 
     private var workFigure: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {

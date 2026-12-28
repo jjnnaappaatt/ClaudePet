@@ -36,8 +36,9 @@ From `CONTRIBUTING.md` — these are why the app is trustworthy, not style prefe
    `/tmp/claude/statusline-usage-cache.json`, `/tmp/claude/codex-usage-cache.tsv`, `~/.claude/stats-cache.json`,
    and Codex's own rollouts in `~/.codex/sessions` (`CodexRolloutReader`). Never reads the OAuth token, never makes a network
    request. A feature needing data that isn't already local is out of scope. The one non-file read
-   is the Mac's temperature sensors (`DeviceMonitor`, private IOKit API via `dlsym`) — on-device,
-   and it degrades to `ProcessInfo.thermalState` if the symbols go away. Outside the `CLAUDEPET_*`
+   is the Mac itself (`DeviceMonitor`: temperature, CPU, memory), from a `macmon pipe` child when macmon
+   is installed, else private IOKit API via `dlsym` and the kernel's counters — on-device, and the
+   temperature degrades to `ProcessInfo.thermalState` if the symbols go away. Never `macmon serve`: it opens a port. Outside the `CLAUDEPET_*`
    verification hooks ClaudePet writes exactly one file, `~/.claude/claudepet/live.json`
    (`LiveSnapshotWriter`, contract in `docs/live-json.md`), and nothing else.
    The one exception is `CodexAppServerReader` (`Settings → Codex`, **off by default**): it starts the

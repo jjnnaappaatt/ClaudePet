@@ -121,8 +121,8 @@ Three that change what the numbers *mean*, not just how they look:
 ## Privacy
 
 ClaudePet reads only local files under `~/.claude` (your transcripts, `~/.claude.json`, and —
-if installed — the statusline's local cache), plus your Mac's own temperature sensors for the
-header's device readout. It **never** reads your OAuth token, and it makes **no network requests**.
+if installed — the statusline's local cache), plus your Mac's own temperature, CPU and memory for the
+header's device readout (through [macmon](https://github.com/vladkens/macmon) when it is installed). It **never** reads your OAuth token, and it makes **no network requests**.
 The one file it writes is `~/.claude/claudepet/live.json`, a snapshot of what the widget and dashboard show for
 the Claude Desktop pane to read ([docs/live-json.md](docs/live-json.md)). It includes this billing cycle's
 project folder names (never full paths) and their spend. Token counts come straight from your transcripts; cost is a *notional*

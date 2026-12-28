@@ -261,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             metrics.onTick.append(publish)          // the 5-minute liveness rewrite while idle
         }
 
+        DeviceMonitor.shared.startMacmon()
         metrics.start()
 
         // Debug: the panel-sizing path. `CLAUDEPET_SNAPSHOT` cannot see this — `ImageRenderer` draws
@@ -424,5 +425,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         metrics.stop()
+        DeviceMonitor.shared.stopMacmon()
     }
 }

@@ -15,7 +15,7 @@ change, and bump `version` when a field changes meaning or goes away.
 - **At least every 5 minutes** from the app's 30 s idle tick, with a fresh `generatedAt`, so a
   reader can tell a quiet ClaudePet from a dead one.
 - **In practice about every 30 s while the app runs.** The snapshot is built on every recompute and
-  every 30 s tick, and it carries the header's °C and ClaudePet's own CPU %, which the app samples
+  every 30 s tick, and it carries the header's °C, CPU % and memory, which the app samples
   every 15 s and which move on most samples. So most ticks change the bytes and rewrite the file;
   the byte compare still skips a tick on which nothing moved. A figure is at most one tick (30 s)
   behind the header.
@@ -44,7 +44,8 @@ still between real changes. A reader computes countdowns from `resetsAt`.
   `null` or `[]` when it has no data. A block missing from the file means the running ClaudePet is
   older than the reader: hide that section rather than drawing it empty. `version` stays `1`;
   the gauges' `caption` and `limited`, every top-level block from `todayByModel` down,
-  `deviceTempC`, `deviceCPUPercent` and `mascot.animation` were added under it. Without
+  `deviceTempC`, `deviceCPUPercent`, `deviceSystemCPUPercent`, `deviceMemoryUsedBytes`,
+  `deviceMemoryTotalBytes` and `mascot.animation` were added under it. Without
   `mascot.animation`, draw the static `grid` and `sky`. Without `limited`, draw both gauges.
 - **No-limit rule.** When a gauge's `limited` is `false`, the account's plan has no such limit
   (today: `fiveHour` on Ultra, which has a weekly limit only). Draw no gauge for it, as the widget
@@ -87,8 +88,11 @@ Epochs are integer seconds since 1970 UTC, rounded down. Fractions are 0…1.
 | `projects` | Projects | — | This billing cycle split by project. |
 | `stats` | Stats or null | — | Claude Code's `/stats` figures. Null when there is no `/stats` cache. |
 | `device` | string or null | — | The Mac's coarse thermal state: `nominal`, `fair`, `serious` or `critical`, as the widget header shows it. Null when the writer had no reading. |
-| `deviceTempC` | integer or null | °C | The header's temperature: the hottest reading of the first sensor tier that has one — die sensors (`tdie`), else package/device (`tdev`), else anything named like a CPU, SoC or GPU sensor — ignoring readings outside 10–130 °C, rounded to whole degrees exactly as the header prints it ("71°C"). Null when the Mac's sensors can't be read (the header then shows the state alone) or there is no reading. |
-| `deviceCPUPercent` | number or null | % of one core | ClaudePet's **own** CPU use over the last sample, taken every 15–20 s (a 15 s timer with 5 s tolerance), not the Mac's: 100 is one full core and it can exceed 100. Unrounded; print it as the header does: `CPU <1%` when above 0 and below 1, else `CPU ` + the value rounded to a whole number + `%`. Null before the first two samples or with no reading. |
+| `deviceTempC` | integer or null | °C | The header's temperature: macmon's average CPU temperature when macmon is installed and running, else the hottest reading of the first sensor tier that has one — die sensors (`tdie`), else package/device (`tdev`), else anything named like a CPU, SoC or GPU sensor — ignoring readings outside 10–130 °C, rounded to whole degrees exactly as the header prints it ("71°C"). Null when the Mac's sensors can't be read (the header then shows the state alone) or there is no reading. |
+| `deviceCPUPercent` | number or null | % of one core | ClaudePet's **own** CPU use over the last sample, taken every 15–20 s (a 15 s timer with 5 s tolerance), not the Mac's: 100 is one full core and it can exceed 100. Unrounded. The header no longer prints it; a reader that knows `deviceSystemCPUPercent` shows that instead. Null before the first two samples or with no reading. |
+| `deviceSystemCPUPercent` | number or null | % of the whole Mac | The header's CPU figure, 0…100 over the last 15 s: macmon's `cpu_usage_pct` (weighted by clock speed), else the kernel's plain busy share. Unrounded; print it as the header does: `CPU <1%` when above 0 and below 1, else `CPU ` + the value rounded to a whole number + `%`. Null before the first two samples or with no reading. |
+| `deviceMemoryUsedBytes` | integer or null | bytes | Memory in use, macmon's figure or the same formula read from the kernel. Print in binary gigabytes, as the header's tooltip does: `RAM 19.3/24 GB`. |
+| `deviceMemoryTotalBytes` | integer or null | bytes | The Mac's installed memory. |
 
 Token figures in the blocks below come in pairs: `work` (input + output, cache excluded) and
 `total` (cache reads and writes included). Show the one `today.tokenBasis` names. USD figures are
