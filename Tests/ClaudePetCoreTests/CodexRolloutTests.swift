@@ -56,7 +56,9 @@ import Foundation
     @Test func readsBothWindowsShortFirstAndStampsTheRecordNotTheFile() throws {
         let (root, day) = try makeRoot()
         defer { try? FileManager.default.removeItem(atPath: root) }
-        let now = Date()
+        // A whole second, so `recorded` always ends in .25: the formatter rounds .9995 and up into the
+        // next second, which failed this test about once in 2000 runs.
+        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         let recorded = now.addingTimeInterval(-3600.75)
         let week = Window(minutes: 10080, pct: 1, resets: now.addingTimeInterval(4 * 86_400))
         let session = Window(minutes: 300, pct: 4, resets: now.addingTimeInterval(3600))
