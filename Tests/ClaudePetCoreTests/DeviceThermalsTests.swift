@@ -33,7 +33,26 @@ import Foundation
         #expect(CPUUsage.percent(prevCPU: 5, prevWall: 0, cpu: 4, wall: 1) == 0)   // never negative
     }
 
+    @Test func systemCPUIsTheBusyShareAndSurvivesTickWrap() {
+        #expect(CPUUsage.systemPercent(prevBusy: 100, prevIdle: 100, busy: 160, idle: 140) == 60)
+        #expect(CPUUsage.systemPercent(prevBusy: .max - 9, prevIdle: 0, busy: 20, idle: 70) == 30)
+        #expect(CPUUsage.systemPercent(prevBusy: 5, prevIdle: 5, busy: 5, idle: 5) == nil)
+    }
+
+    /// A trimmed line of `macmon 0.9.0 pipe` from an M5.
+    @Test func macmonLineParses() {
+        let line = #"{"cpu_active_ratio":0.777,"cpu_usage_pct":0.475,"ecpu_usage":[2439,0.5],"memory":{"ram_total":25769803776,"ram_usage":20753842176,"swap_total":1,"swap_usage":1},"temp":{"cpu_temp_avg":68.6,"gpu_temp_avg":69.9},"timestamp":"2026-12-28T09:00:08+00:00"}"#
+        let s = MacmonSample(line: Data(line.utf8))
+        #expect(s?.cpuCelsius == 68.6 && s?.cpuPercent == 47.5)
+        #expect(s?.memoryUsedBytes == 20_753_842_176 && s?.memoryTotalBytes == 25_769_803_776)
+        // A figure another release lacks costs only itself, and 0° is "no sensor".
+        let older = MacmonSample(line: Data(#"{"temp":{"cpu_temp_avg":0.0},"memory":{"ram_usage":5}}"#.utf8))
+        #expect(older != nil && older?.cpuCelsius == nil && older?.cpuPercent == nil && older?.memoryUsedBytes == 5)
+        #expect(MacmonSample(line: Data("Error: no sensors".utf8)) == nil)
+    }
+
     @Test func formatting() {
+        #expect(Format.memory(used: 20_753_842_176, total: 25_769_803_776) == "RAM 19.3/24 GB")
         #expect(Format.celsius(72.6) == "73°C")
         #expect(Format.cpu(0.3) == "CPU <1%")
         #expect(Format.cpu(0) == "CPU 0%")
@@ -46,7 +65,11 @@ import Foundation
     }
 
     @Test func fakeReadingParses() {
-        #expect(DeviceReading(fake: "54,serious,3") == DeviceReading(celsius: 54, pressure: .serious, cpuPercent: 3))
+        #expect(DeviceReading(fake: "54,serious,3")
+                == DeviceReading(celsius: 54, pressure: .serious, cpuPercent: 3, systemCPUPercent: 3))
+        let ram = DeviceReading(fake: "54,serious,3,12.5/24")
+        #expect(ram?.memoryUsedBytes == 13_421_772_800 && ram?.memoryTotalBytes == 25_769_803_776)
+        #expect(DeviceReading(fake: "54,serious,3,lots") == nil)
         #expect(DeviceReading(fake: "none,fair,0.4")?.celsius == nil)
         #expect(DeviceReading(fake: "54,hot,3") == nil)
     }

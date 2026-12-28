@@ -14,7 +14,9 @@ import Foundation
 
     /// The header's reading the golden file carries: a °C that rounds, and a CPU % the reader must
     /// print as "CPU 2%" itself.
-    static let fair = DeviceReading(celsius: 71.4, pressure: .fair, cpuPercent: 2.345)
+    static let fair = DeviceReading(celsius: 71.4, pressure: .fair, cpuPercent: 2.345,
+                                    systemCPUPercent: 47.5, memoryUsedBytes: 20_753_842_176,
+                                    memoryTotalBytes: 25_769_803_776)
 
     private func freshDefaults() -> UserDefaults {
         let name = "claudepet-test-\(UUID().uuidString)"
@@ -367,7 +369,8 @@ import Foundation
         s.recompute(now: Self.now)
         let obj = try object(s.liveSnapshot(now: Self.now))
         for key in ["todayByModel", "pace", "periods", "days7", "hours24", "account", "subagents",
-                    "cycleDaily", "projects", "stats", "device", "deviceTempC", "deviceCPUPercent"] {
+                    "cycleDaily", "projects", "stats", "device", "deviceTempC", "deviceCPUPercent",
+                    "deviceSystemCPUPercent", "deviceMemoryUsedBytes", "deviceMemoryTotalBytes"] {
             #expect(obj.keys.contains(key), "\(key) missing")
         }
         #expect(obj["stats"] is NSNull)
@@ -629,6 +632,8 @@ import Foundation
         let s = store()
         let full = s.liveSnapshot(now: Self.now, device: Self.fair)
         #expect(full.device == "fair" && full.deviceTempC == 71 && full.deviceCPUPercent == 2.345)
+        #expect(full.deviceSystemCPUPercent == 47.5 && full.deviceMemoryUsedBytes == 20_753_842_176
+                && full.deviceMemoryTotalBytes == 25_769_803_776)
         #expect(Format.celsius(71.4) == "\(full.deviceTempC ?? -1)°C")
         let noSensor = s.liveSnapshot(now: Self.now,
                                       device: .init(celsius: nil, pressure: .serious, cpuPercent: 0.3))

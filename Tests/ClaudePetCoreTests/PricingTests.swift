@@ -98,6 +98,52 @@ import Foundation
         #expect(abs(pricing.cost(for: o5) - 30.5) < 1e-6)
     }
 
+    /// Anthropic's published table (2026-12-28), one row per model: input, output, 5m write, 1h write
+    /// and cache read per MTok. Every bucket is checked on its own, because a wrong cache-read
+    /// multiplier is most of the bill and leaves input and output looking right.
+    @Test func everyCurrentModelMatchesThePublishedTable() {
+        let rows: [(String, Double, Double, Double, Double, Double)] = [
+            ("claude-fable-5-2", 8, 40, 10, 16, 0.20), ("claude-mythos-5-2", 8, 40, 10, 16, 0.20),
+            ("claude-fable-5-1", 10, 50, 12.5, 20, 0.25), ("claude-fable-5", 10, 50, 12.5, 20, 1),
+            ("claude-opus-5-6", 4, 20, 5, 8, 0.20), ("claude-opus-5-5", 4, 20, 5, 8, 0.20),
+            ("claude-opus-5", 5, 25, 6.25, 10, 0.50), ("claude-opus-4-8", 5, 25, 6.25, 10, 0.50),
+            ("claude-opus-4-1", 15, 75, 18.75, 30, 1.50), ("claude-opus-4-20250514", 15, 75, 18.75, 30, 1.50),
+            ("claude-sonnet-5-6", 2, 10, 2.5, 4, 0.10), ("claude-sonnet-5-5", 2, 10, 2.5, 4, 0.10),
+            ("claude-sonnet-5", 2, 10, 2.5, 4, 0.20), ("claude-sonnet-4-6", 3, 15, 3.75, 6, 0.30),
+            ("claude-haiku-4-5", 1, 5, 1.25, 2, 0.10),
+        ]
+        let m = 1_000_000
+        for (model, input, output, w5, w1, read) in rows {
+            func cost(_ i: Int = 0, _ o: Int = 0, _ r: Int = 0, _ a: Int = 0, _ b: Int = 0) -> Double {
+                pricing.cost(for: TestSupport.entry(at: date("2026-12-28"), model: model, input: i, output: o,
+                                                    cacheRead: r, cw5m: a, cw1h: b))
+            }
+            #expect(abs(cost(m) - input) < 1e-9, "\(model) input")
+            #expect(abs(cost(0, m) - output) < 1e-9, "\(model) output")
+            #expect(abs(cost(0, 0, m) - read) < 1e-9, "\(model) cache read")
+            #expect(abs(cost(0, 0, 0, m) - w5) < 1e-9, "\(model) 5m write")
+            #expect(abs(cost(0, 0, 0, 0, m) - w1) < 1e-9, "\(model) 1h write")
+        }
+    }
+
+    /// Haiku 5.5 bills a whole request at 5× once its prompt, cache reads and writes included,
+    /// passes 100,000 tokens. Output doesn't count toward the prompt.
+    @Test func haiku55IsPricedByPromptLength() {
+        func cost(input: Int, output: Int = 0, read: Int = 0, w5: Int = 0) -> Double {
+            pricing.cost(for: TestSupport.entry(at: date("2026-12-28"), model: "claude-haiku-5-5",
+                                                input: input, output: output, cacheRead: read, cw5m: w5))
+        }
+        #expect(abs(cost(input: 100_000, output: 200_000) - (0.01 + 0.10)) < 1e-9)
+        #expect(abs(cost(input: 1_000, output: 10_000, read: 90_000, w5: 10_000)
+                    - (0.0005 + 0.025 + 0.0045 + 0.00625)) < 1e-9)
+    }
+
+    /// 1h cache writes are part of the prompt, so they count toward the 100k line.
+    @Test func haiku55CountsOneHourWritesInThePromptLength() {
+        let e = TestSupport.entry(at: Date(), model: "claude-haiku-5-5", input: 1_000, cw1h: 120_000)
+        #expect(abs(PricingTable.default.cost(for: e) - (1_000 + 120_000 * 2) * 0.5 / 1e6) < 1e-9)
+    }
+
     @Test func fable51CacheReadsAreAQuarterOfFable5s() {
         let read = 1_000_000
         let f51 = TestSupport.entry(at: Date(), model: "claude-fable-5-1", cacheRead: read)
@@ -131,6 +177,47 @@ import Foundation
         #expect(i55 < iMine)                                      // first match wins
         let e = TestSupport.entry(at: Date(), model: "claude-opus-5-5", input: 1_000_000)
         #expect(abs(merged.cost(for: e) - 4) < 1e-6)
+    }
+
+    /// Haiku 5.5 holds two rates under one id. A saved table missing either must get it, with the
+    /// conditional one still ahead of the plain one, which would otherwise answer for every length.
+    @Test func mergeAddsBothHaikuRatesInOrder() {
+        let long = PricingTable.default.overrides.first { $0.overPromptTokens != nil }!
+        let plain = PricingTable.default.overrides.first { $0.idContains == long.idContains && $0.overPromptTokens == nil }!
+        for saved in [[], [plain], [long], [ModelPriceOverride(idContains: "haiku", price: ModelPrice(inputPerM: 9, outputPerM: 9))]] {
+            var old = PricingTable.default
+            old.overrides = saved
+            let merged = old.mergingMissingDefaults()
+            for (n, price) in [(100_000, 0.01), (200_000, 0.10)] {
+                let e = TestSupport.entry(at: Date(), model: "claude-haiku-5-5", input: n)
+                #expect(abs(merged.cost(for: e) - price) < 1e-9, "\(saved.map(\.idContains)) at \(n)")
+            }
+        }
+    }
+
+    /// A build from before `overPromptTokens` decodes this table without that key and saves it back,
+    /// which leaves the long-prompt rate first and unconditional: Haiku 5.5 at 5x for every request.
+    @Test func mergeRepairsATableAnOlderBuildSavedBack() {
+        var old = PricingTable.default
+        for i in old.overrides.indices { old.overrides[i].overPromptTokens = nil }
+        let merged = old.mergingMissingDefaults()
+        for (n, price) in [(10_000, 0.001), (200_000, 0.10)] {
+            let e = TestSupport.entry(at: Date(), model: "claude-haiku-5-5", input: n)
+            #expect(abs(merged.cost(for: e) - price) < 1e-9, "\(n)")
+        }
+        #expect(merged == PricingTable.default)
+    }
+
+    /// The table this Mac had saved (2026-12): Opus 5.6 fell to the family rate and Sonnet 5.6
+    /// matched "sonnet-5". Merging has to put the new ids ahead of the old ones that contain them.
+    @Test func aSavedTablePricesThePoint6Models() {
+        var old = PricingTable.default
+        old.overrides.removeAll { ["opus-5-6", "sonnet-5-6", "sonnet-5-5", "fable-5-2"].contains($0.idContains) }
+        let merged = old.mergingMissingDefaults()
+        for (model, read) in [("claude-opus-5-6", 0.20), ("claude-sonnet-5-6", 0.10), ("claude-fable-5-2", 0.20)] {
+            let e = TestSupport.entry(at: Date(), model: model, cacheRead: 1_000_000)
+            #expect(abs(merged.cost(for: e) - read) < 1e-9, "\(model)")
+        }
     }
 
     /// The resolver is what every full-history loop now uses; it must price exactly as the

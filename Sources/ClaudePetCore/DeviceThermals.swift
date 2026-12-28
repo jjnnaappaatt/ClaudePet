@@ -1,7 +1,6 @@
 import Foundation
 
-/// How hot the Mac is, and how much of it this app is using — reduced from raw readings to the
-/// two figures the widget prints. Pure, so the selection rules are unit-tested; the sensor and
+/// How hot and how busy the Mac is — reduced from raw readings to the figures the header prints. Pure, so the selection rules are unit-tested; the sensor and
 /// `getrusage` reads live in the app target (`DeviceMonitor`).
 public enum ThermalSummary {
     /// The SoC temperature to show, from `(sensor name, °C)` pairs, or nil if none is plausible.
@@ -53,6 +52,43 @@ public enum CPUUsage {
         guard dWall > 0 else { return nil }
         return max(0, (cpu - prevCPU) / dWall * 100)
     }
+
+    /// The whole Mac's busy share, 0…100, from two readings of the kernel's cumulative CPU ticks.
+    /// The ticks are 32-bit and wrap, so the differences are taken modulo 2³².
+    public static func systemPercent(prevBusy: UInt32, prevIdle: UInt32,
+                                     busy: UInt32, idle: UInt32) -> Double? {
+        let dBusy = Double(busy &- prevBusy), dIdle = Double(idle &- prevIdle)
+        guard dBusy + dIdle > 0 else { return nil }
+        return dBusy / (dBusy + dIdle) * 100
+    }
+}
+
+/// One line of `macmon pipe`, reduced to what the header shows. Every field is optional on its own:
+/// macmon's JSON has changed between releases, and a missing figure falls back to ClaudePet's own
+/// reading rather than losing the others.
+public struct MacmonSample: Sendable, Equatable {
+    public var cpuCelsius: Double?
+    /// macmon's headline CPU figure (`cpu_usage_pct`), as 0…100 of the whole Mac. It is weighted by
+    /// clock speed, so it reads below Activity Monitor's plain busy time when cores run slow.
+    public var cpuPercent: Double?
+    public var memoryUsedBytes: Int?
+    public var memoryTotalBytes: Int?
+
+    public init?(line: Data) {
+        struct Raw: Decodable {
+            struct Temp: Decodable { let cpu_temp_avg: Double? }
+            struct Memory: Decodable { let ram_usage: Int?; let ram_total: Int? }
+            let cpu_usage_pct: Double?
+            let temp: Temp?
+            let memory: Memory?
+        }
+        guard let raw = try? JSONDecoder().decode(Raw.self, from: line) else { return nil }
+        // macmon prints 0 when it finds no sensor, which is not a temperature.
+        cpuCelsius = raw.temp?.cpu_temp_avg.flatMap { (10...130).contains($0) ? $0 : nil }
+        cpuPercent = raw.cpu_usage_pct.map { min(1, max(0, $0)) * 100 }
+        memoryUsedBytes = raw.memory?.ram_usage
+        memoryTotalBytes = raw.memory?.ram_total
+    }
 }
 
 /// One reading for the header. `celsius` is nil when sensors are unavailable (the private API is
@@ -60,24 +96,40 @@ public enum CPUUsage {
 public struct DeviceReading: Sendable, Equatable {
     public var celsius: Double?
     public var pressure: ThermalPressure
+    /// ClaudePet's own share of one core; the tooltip's figure.
     public var cpuPercent: Double?
+    /// The whole Mac's CPU, 0…100; the header's figure.
+    public var systemCPUPercent: Double?
+    public var memoryUsedBytes: Int?
+    public var memoryTotalBytes: Int?
 
-    public init(celsius: Double?, pressure: ThermalPressure, cpuPercent: Double?) {
+    public init(celsius: Double?, pressure: ThermalPressure, cpuPercent: Double?,
+                systemCPUPercent: Double? = nil, memoryUsedBytes: Int? = nil, memoryTotalBytes: Int? = nil) {
         self.celsius = celsius
         self.pressure = pressure
         self.cpuPercent = cpuPercent
+        self.systemCPUPercent = systemCPUPercent
+        self.memoryUsedBytes = memoryUsedBytes
+        self.memoryTotalBytes = memoryTotalBytes
     }
 
-    /// `CLAUDEPET_DEVICE="<celsius|none>,<nominal|fair|serious|critical>,<cpu>"` for snapshot
-    /// renders — the same idea as `CLAUDEPET_UTIL`. Nil when the string doesn't parse.
+    /// `CLAUDEPET_DEVICE="<celsius|none>,<nominal|fair|serious|critical>,<cpu>[,<used GB>/<total GB>]"`
+    /// for snapshot renders — the same idea as `CLAUDEPET_UTIL`. The CPU figure stands for the Mac's
+    /// and ClaudePet's own alike. Nil when the string doesn't parse.
     public init?(fake: String) {
         let parts = fake.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-        guard parts.count == 3 else { return nil }
+        guard parts.count == 3 || parts.count == 4 else { return nil }
         let states: [String: ThermalPressure] = ["nominal": .nominal, "fair": .fair,
                                                  "serious": .serious, "critical": .critical]
         guard let p = states[parts[1]] else { return nil }
         self.init(celsius: parts[0] == "none" ? nil : Double(parts[0]), pressure: p,
-                  cpuPercent: Double(parts[2]))
+                  cpuPercent: Double(parts[2]), systemCPUPercent: Double(parts[2]))
+        if parts.count == 4 {
+            let gb = parts[3].split(separator: "/").compactMap { Double($0) }
+            guard gb.count == 2 else { return nil }
+            memoryUsedBytes = Int(gb[0] * 1_073_741_824)
+            memoryTotalBytes = Int(gb[1] * 1_073_741_824)
+        }
     }
 }
 
@@ -89,5 +141,11 @@ public extension Format {
     /// reading rather than a quiet process.
     static func cpu(_ percent: Double) -> String {
         percent > 0 && percent < 1 ? "CPU <1%" : "CPU \(Int(percent.rounded()))%"
+    }
+
+    /// "RAM 19.8/24 GB". Binary gigabytes, which is what macOS calls GB for memory.
+    static func memory(used: Int, total: Int) -> String {
+        let gb = 1_073_741_824.0
+        return String(format: "RAM %.1f/%.0f GB", Double(used) / gb, Double(total) / gb)
     }
 }

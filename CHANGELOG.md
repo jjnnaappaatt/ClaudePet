@@ -14,6 +14,10 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   the session files, and an answer older than 10 minutes falls back to them.
 
 ### Changed
+- **The header's CPU figure is the whole Mac's, and its readings come from macmon when installed.**
+  It used to be ClaudePet's own share of one core, which never matched a system monitor; that figure
+  is now in the tooltip, with the Mac's memory. Without macmon ClaudePet reads the same things itself.
+  live.json gains `deviceSystemCPUPercent`, `deviceMemoryUsedBytes` and `deviceMemoryTotalBytes`.
 - **The live badge shows how old Claude's reading is, and re-reads it on click.** The statusline
   only refreshes its cache while a terminal Claude Code session runs, so a "live" gauge could lag
   Claude's own % by several points for up to 30 minutes. From 5 minutes old the badge reads its age
@@ -49,6 +53,11 @@ All notable changes to ClaudePet are documented here. Format loosely follows
   on most samples, the file is now rewritten about every 30 s while the app runs.
 
 ### Fixed
+- **Costs match Anthropic's current prices.** Opus 5.6 was priced as Opus 5 (cache reads at 2.5× their
+  real price), Sonnet 5.5 and 5.6 paid double for cache reads, Haiku 5.5 was priced as Haiku 4.5, and
+  Fable 5.2 as Fable 5. Haiku 5.5's higher rate for prompts over 100,000 tokens is applied per request.
+  Past days are repriced too, since every cost is computed from the logs, and a US$ budget already
+  calibrated to Claude's % moves with the prices so its gauge doesn't jump.
 - **A downgrade from Ultra no longer keeps reading "Ultra".** `~/.claude.json` can keep a stale
   `planDisplayName` beside the new rate-limit tier. When a name that only comes on one tier
   ("Ultra", on Max 20×) sits on a different tier, the tier now names the plan ("Max 5×") and keeps

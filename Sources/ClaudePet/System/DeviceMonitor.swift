@@ -1,10 +1,15 @@
 import Foundation
 import ClaudePetCore
 
-/// The Mac's SoC temperature, thermal state, and this app's own CPU use — for the Today header.
+/// The Mac's temperature, thermal state, CPU and memory — for the Today header.
+///
+/// **macmon first, when it is installed** (`brew install macmon`): the header then agrees with the
+/// monitor the user checks it against. It runs as one long-lived `macmon pipe` child, which measured
+/// 0.14 s of CPU over 19 s, launch included. Without it, or while it has nothing recent to say, each
+/// figure falls back to ClaudePet's own reading below.
 ///
 /// **Still local only:** no network, no token, no file outside the ones the app already reads. The
-/// temperature comes from IOKit's HID event system — the same sensors Activity-Monitor-class tools
+/// fallback temperature comes from IOKit's HID event system — the same sensors Activity-Monitor-class tools
 /// read — through `IOHIDEventSystemClient`, which is **private API**. It is loaded with `dlsym`
 /// rather than linked, so a macOS release that removes or renames a symbol degrades this to the
 /// public `ProcessInfo.thermalState` alone instead of failing to launch.
@@ -30,7 +35,12 @@ final class DeviceMonitor {
     @ObservationIgnored private let sensorQueue = DispatchQueue(label: "com.napat.ClaudePet.sensors",
                                                                 qos: .utility)
     @ObservationIgnored private var previous: (cpu: Double, wall: Double)?
+    @ObservationIgnored private var previousTicks: (busy: UInt32, idle: UInt32)?
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var macmon: MacmonStream?
+    @ObservationIgnored private var macmonLaunchedAt: Date?
+    @ObservationIgnored private var macmonLatest: (sample: MacmonSample, at: Date)?
+    @ObservationIgnored private var macmonWanted = false
 
     private init() {
         if let raw = ProcessInfo.processInfo.environment["CLAUDEPET_DEVICE"],
@@ -50,17 +60,66 @@ final class DeviceMonitor {
         timer = t
     }
 
+    /// Start reading macmon. Called from the normal app flow only: a snapshot render exits long
+    /// before the first line and would leave a child behind for nothing.
+    func startMacmon() {
+        guard timer != nil else { return }       // a faked reading stays as it was given
+        macmonWanted = true
+        launchMacmonIfNeeded()
+    }
+
+    func stopMacmon() {
+        macmonWanted = false
+        macmon?.stop()
+        macmon = nil
+    }
+
+    /// Also the restart path: a child that died (upgraded by Homebrew, killed) comes back, at most
+    /// once a minute so a macmon that can't run here isn't relaunched every sample.
+    private func launchMacmonIfNeeded() {
+        guard macmonWanted, macmon?.isRunning != true,
+              macmonLaunchedAt.map({ Date().timeIntervalSince($0) > 60 }) ?? true else { return }
+        macmonLaunchedAt = Date()
+        macmon = MacmonStream(interval: Self.interval) { sample in
+            Task { @MainActor in DeviceMonitor.shared.macmonLatest = (sample, Date()) }
+        }
+    }
+
+    /// The latest line, unless it is old enough that macmon has stalled or died.
+    private var freshMacmon: MacmonSample? {
+        macmonLatest.flatMap { Date().timeIntervalSince($0.at) < Self.interval * 3 ? $0.sample : nil }
+    }
+
+    /// Launched, alive, and not yet due its first line. The native CPU figure is plain busy time and
+    /// macmon's is weighted by clock speed (78% against 48% at one instant), so showing ours for one
+    /// sample and then macmon's would read as a jump in load.
+    private var awaitingFirstLine: Bool {
+        macmonLatest == nil && macmon?.isRunning == true
+            && macmonLaunchedAt.map { Date().timeIntervalSince($0) < Self.interval * 3 } ?? false
+    }
+
     private func sample() {
+        launchMacmonIfNeeded()
+        let mac = freshMacmon
         let now = (cpu: Self.processCPUSeconds(), wall: ProcessInfo.processInfo.systemUptime)
         let cpu = previous.flatMap {
             CPUUsage.percent(prevCPU: $0.cpu, prevWall: $0.wall, cpu: now.cpu, wall: now.wall)
         }
         previous = now
+        let ticks = Self.systemTicks()
+        let ownSystemCPU = previousTicks.flatMap { p in
+            ticks.flatMap { CPUUsage.systemPercent(prevBusy: p.busy, prevIdle: p.idle, busy: $0.busy, idle: $0.idle) }
+        }
+        previousTicks = ticks
         let pressure = Self.pressure()
         // Show the state and CPU at once; the temperature follows from the queue. Keeping the last
         // known temperature meanwhile avoids the readout blinking out and back every sample.
-        reading = DeviceReading(celsius: reading?.celsius, pressure: pressure, cpuPercent: cpu)
-        guard let sensors else { return }
+        reading = DeviceReading(celsius: mac?.cpuCelsius ?? reading?.celsius, pressure: pressure, cpuPercent: cpu,
+                                systemCPUPercent: mac?.cpuPercent ?? (awaitingFirstLine ? nil : ownSystemCPU),
+                                memoryUsedBytes: mac?.memoryUsedBytes ?? Self.memoryUsed(),
+                                memoryTotalBytes: mac?.memoryTotalBytes
+                                    ?? Int(ProcessInfo.processInfo.physicalMemory))
+        guard mac?.cpuCelsius == nil, let sensors else { return }
         sensorQueue.async {
             let celsius = ThermalSummary.socCelsius(from: sensors.read())
             Task { @MainActor in DeviceMonitor.shared.reading?.celsius = celsius }
@@ -84,6 +143,81 @@ final class DeviceMonitor {
         guard getrusage(RUSAGE_SELF, &u) == 0 else { return 0 }
         func s(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000 }
         return s(u.ru_utime) + s(u.ru_stime)
+    }
+
+    /// The kernel's cumulative CPU ticks over all cores.
+    private static func systemTicks() -> (busy: UInt32, idle: UInt32)? {
+        var info = host_cpu_load_info()
+        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
+        let ok = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count)
+            }
+        }
+        guard ok == KERN_SUCCESS else { return nil }
+        let t = info.cpu_ticks          // user, system, idle, nice
+        return (t.0 &+ t.1 &+ t.3, t.2)
+    }
+
+    /// Memory in use by macmon's own formula, so the figure doesn't jump when macmon comes or goes.
+    private static func memoryUsed() -> Int? {
+        var v = vm_statistics64()
+        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
+        let ok = withUnsafeMutablePointer(to: &v) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(host, HOST_VM_INFO64, $0, &count)
+            }
+        }
+        guard ok == KERN_SUCCESS else { return nil }
+        let pages = Int(v.active_count) + Int(v.inactive_count) + Int(v.wire_count) + Int(v.speculative_count)
+            + Int(v.compressor_page_count) - Int(v.purgeable_count) - Int(v.external_page_count)
+        return pages * Int(getpagesize())
+    }
+
+    /// Held once: every `mach_host_self()` call takes another reference on the port.
+    private static let host = mach_host_self()
+}
+
+/// A running `macmon pipe`, one JSON line per interval on stdout.
+///
+/// `pipe` only prints: it opens no socket (that is `macmon serve`) and writes no file. If ClaudePet is
+/// killed without `stop()`, macmon's next write hits a closed pipe and it exits by itself.
+/// `@unchecked Sendable`: `buffer` is touched only by the pipe's serial readability callback.
+private final class MacmonStream: @unchecked Sendable {
+    /// Homebrew's two prefixes. A menu-bar app gets no shell `PATH` to search.
+    private static let paths = ["/opt/homebrew/bin/macmon", "/usr/local/bin/macmon"]
+
+    private let process = Process()
+    private var buffer = Data()
+
+    var isRunning: Bool { process.isRunning }
+
+    init?(interval: TimeInterval, onSample: @escaping @Sendable (MacmonSample) -> Void) {
+        guard let path = Self.paths.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = ["pipe", "-i", String(Int(interval * 1000))]
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let out = Pipe()
+        process.standardOutput = out
+        out.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            guard let self, !chunk.isEmpty else { handle.readabilityHandler = nil; return }
+            self.buffer.append(chunk)
+            while let newline = self.buffer.firstIndex(of: 0x0A) {
+                let line = Data(self.buffer[..<newline])
+                self.buffer.removeSubrange(...newline)
+                if let sample = MacmonSample(line: line) { onSample(sample) }
+            }
+        }
+        do { try process.run() } catch {
+            out.fileHandleForReading.readabilityHandler = nil
+            return nil
+        }
+    }
+
+    func stop() {
+        if process.isRunning { process.terminate() }
     }
 }
 

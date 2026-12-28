@@ -47,6 +47,11 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
     /// that trade.
     public var deviceTempC: Int? = nil
     public var deviceCPUPercent: Double? = nil
+    /// The whole Mac's CPU (0…100, raw) and memory. New keys rather than a new meaning for
+    /// `deviceCPUPercent`, so an older reader still labels what it reads correctly.
+    public var deviceSystemCPUPercent: Double? = nil
+    public var deviceMemoryUsedBytes: Int? = nil
+    public var deviceMemoryTotalBytes: Int? = nil
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -72,6 +77,9 @@ public struct LiveSnapshot: Codable, Equatable, Sendable {
         try c.encode(device, forKey: .device)
         try c.encode(deviceTempC, forKey: .deviceTempC)
         try c.encode(deviceCPUPercent, forKey: .deviceCPUPercent)
+        try c.encode(deviceSystemCPUPercent, forKey: .deviceSystemCPUPercent)
+        try c.encode(deviceMemoryUsedBytes, forKey: .deviceMemoryUsedBytes)
+        try c.encode(deviceMemoryTotalBytes, forKey: .deviceMemoryTotalBytes)
     }
 
     public struct Gauge: Codable, Equatable, Sendable {
@@ -573,7 +581,10 @@ extension MetricsStore {
             // °C rounded exactly as the header prints it. CPU is left raw: any rounding moves a value
             // across one of `Format.cpu`'s edges ("CPU <1%" against 0 or 1), so the reader rounds it.
             deviceTempC: device?.celsius.map { Int($0.rounded()) },
-            deviceCPUPercent: device?.cpuPercent)
+            deviceCPUPercent: device?.cpuPercent,
+            deviceSystemCPUPercent: device?.systemCPUPercent,
+            deviceMemoryUsedBytes: device?.memoryUsedBytes,
+            deviceMemoryTotalBytes: device?.memoryTotalBytes)
     }
 
     /// Each gauge's caption from its own window alone. The budget is resolved at `now`, so a fit

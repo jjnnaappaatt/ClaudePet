@@ -14,8 +14,9 @@ them won't be merged regardless of how good the feature is.
    `~/.codex/sessions` for the Codex row. It never reads your OAuth token, never
    calls an Anthropic API, and makes **no network requests** of any kind. If a feature needs data
    ClaudePet doesn't already have locally, it's out of scope — don't add a network call or read
-   the token to get it. The one non-file read is the Mac's own temperature sensors (IOKit, for the
-   header's device readout) — still on-device, still no network. Outside the `CLAUDEPET_*`
+   the token to get it. The one non-file read is the Mac itself (temperature sensors, CPU and memory, for
+   the header's device readout), through `macmon pipe` when the user has macmon installed, else IOKit
+   and the kernel — still on-device, still no network. Outside the `CLAUDEPET_*`
    verification hooks ClaudePet writes exactly one file, `~/.claude/claudepet/live.json` (the live
    snapshot the Claude Desktop pane reads; see [docs/live-json.md](docs/live-json.md)), and nothing
    else.

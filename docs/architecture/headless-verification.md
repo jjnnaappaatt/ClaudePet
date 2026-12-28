@@ -16,7 +16,7 @@ CLAUDEPET_STATSDELTA=2026-09-18 ... # print what StatsReplica adds on top of a /
                                     # last day is the day before, as JSON, and exit — the check that
                                     # the port still agrees with Claude Code (see "/stats figures")
 CLAUDEPET_HANDLES=1 ...             # force resize grips visible
-CLAUDEPET_DEVICE=88,serious,3 ...   # fake the header's device readout: "<°C|none>,<state>,<cpu%>"
+CLAUDEPET_DEVICE=88,serious,3 ...   # fake the header's device readout: "<°C|none>,<state>,<cpu%>[,<used GB>/<total GB>]"
 CLAUDEPET_NOLIVE=1 ...              # ignore the statusline + drop the calibration anchor, so the
                                     # local-history budget estimate is what you're looking at
 ```
