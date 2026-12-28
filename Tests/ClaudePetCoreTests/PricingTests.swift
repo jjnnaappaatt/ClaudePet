@@ -138,6 +138,12 @@ import Foundation
                     - (0.0005 + 0.025 + 0.0045 + 0.00625)) < 1e-9)
     }
 
+    /// 1h cache writes are part of the prompt, so they count toward the 100k line.
+    @Test func haiku55CountsOneHourWritesInThePromptLength() {
+        let e = TestSupport.entry(at: Date(), model: "claude-haiku-5-5", input: 1_000, cw1h: 120_000)
+        #expect(abs(PricingTable.default.cost(for: e) - (1_000 + 120_000 * 2) * 0.5 / 1e6) < 1e-9)
+    }
+
     @Test func fable51CacheReadsAreAQuarterOfFable5s() {
         let read = 1_000_000
         let f51 = TestSupport.entry(at: Date(), model: "claude-fable-5-1", cacheRead: read)
@@ -187,6 +193,19 @@ import Foundation
                 #expect(abs(merged.cost(for: e) - price) < 1e-9, "\(saved.map(\.idContains)) at \(n)")
             }
         }
+    }
+
+    /// A build from before `overPromptTokens` decodes this table without that key and saves it back,
+    /// which leaves the long-prompt rate first and unconditional: Haiku 5.5 at 5x for every request.
+    @Test func mergeRepairsATableAnOlderBuildSavedBack() {
+        var old = PricingTable.default
+        for i in old.overrides.indices { old.overrides[i].overPromptTokens = nil }
+        let merged = old.mergingMissingDefaults()
+        for (n, price) in [(10_000, 0.001), (200_000, 0.10)] {
+            let e = TestSupport.entry(at: Date(), model: "claude-haiku-5-5", input: n)
+            #expect(abs(merged.cost(for: e) - price) < 1e-9, "\(n)")
+        }
+        #expect(merged == PricingTable.default)
     }
 
     /// The table this Mac had saved (2026-12): Opus 5.6 fell to the family rate and Sonnet 5.6

@@ -155,6 +155,14 @@ public struct PricingTable: Codable, Sendable, Equatable {
                 merged.overrides[i] = current
             }
         }
+        // A build from before `overPromptTokens` drops the key when it saves the table back, leaving
+        // the long-prompt rate unconditional and first. Removed, not swapped: without the key it sits
+        // in the plain rate's slot.
+        for d in PricingTable.default.overrides where d.overPromptTokens != nil {
+            var stripped = d
+            stripped.overPromptTokens = nil
+            merged.overrides.removeAll { $0 == stripped }
+        }
         for d in PricingTable.default.overrides
         where !merged.overrides.contains(where: { $0.sameSlot(as: d) }) {
             // Before the first saved override it would otherwise shadow ("opus-5-5" must be

@@ -90,6 +90,14 @@ final class DeviceMonitor {
         macmonLatest.flatMap { Date().timeIntervalSince($0.at) < Self.interval * 3 ? $0.sample : nil }
     }
 
+    /// Launched, alive, and not yet due its first line. The native CPU figure is plain busy time and
+    /// macmon's is weighted by clock speed (78% against 48% at one instant), so showing ours for one
+    /// sample and then macmon's would read as a jump in load.
+    private var awaitingFirstLine: Bool {
+        macmonLatest == nil && macmon?.isRunning == true
+            && macmonLaunchedAt.map { Date().timeIntervalSince($0) < Self.interval * 3 } ?? false
+    }
+
     private func sample() {
         launchMacmonIfNeeded()
         let mac = freshMacmon
@@ -107,7 +115,7 @@ final class DeviceMonitor {
         // Show the state and CPU at once; the temperature follows from the queue. Keeping the last
         // known temperature meanwhile avoids the readout blinking out and back every sample.
         reading = DeviceReading(celsius: mac?.cpuCelsius ?? reading?.celsius, pressure: pressure, cpuPercent: cpu,
-                                systemCPUPercent: mac?.cpuPercent ?? ownSystemCPU,
+                                systemCPUPercent: mac?.cpuPercent ?? (awaitingFirstLine ? nil : ownSystemCPU),
                                 memoryUsedBytes: mac?.memoryUsedBytes ?? Self.memoryUsed(),
                                 memoryTotalBytes: mac?.memoryTotalBytes
                                     ?? Int(ProcessInfo.processInfo.physicalMemory))

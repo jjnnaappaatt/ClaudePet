@@ -159,7 +159,7 @@ struct StatsHeaderView: View {
     }
 
     private var deviceHelp: String {
-        var s = "This Mac: CPU temperature, macOS's thermal state "
+        var s = "This Mac: CPU temperature (the hottest chip sensor without macmon), macOS's thermal state "
             + "(Nominal → Fair → Serious → Critical; above Nominal the system starts slowing down), and "
             + "the whole Mac's CPU use over the last 15 seconds. Read from macmon when it is installed, "
             + "else from the Mac's own sensors; nothing leaves the machine."

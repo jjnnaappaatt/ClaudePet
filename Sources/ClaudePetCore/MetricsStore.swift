@@ -243,6 +243,9 @@ public final class MetricsStore {
     // Idle-tick skipping — see `tick()`.
     @ObservationIgnored private var nextRecomputeDeadline = Date.distantPast
     @ObservationIgnored private var sideFileStamp: [Date?] = []
+    /// The saved price table, while the merge at load changed it and the US$ fits made at its rates
+    /// have not been repriced yet — see `repriceFitsIfNeeded`.
+    @ObservationIgnored private var tableBeforeMerge: PricingTable?
     /// Which counting mode `lastEntries` was produced with, so a change can trigger a re-merge.
     private var lastScanCountedRepeats = false
     /// Only true once entries came from disk. Guards the auto re-merge below so a store fed by
@@ -553,6 +556,7 @@ public final class MetricsStore {
         rebuildStats(now: now)
         requestStatsDelta(now: now)
         // Must run before the mood/weather edges below, which read the gauge fractions this moves.
+        repriceFitsIfNeeded(entries: entries)   // first: a fresh reading then replaces the result
         applyServerCalibration(now: now, entries: entries)
         lastUpdated = now
         generationAtLastRecompute = entriesGeneration
@@ -631,6 +635,7 @@ public final class MetricsStore {
             // Fill in families added since this table was saved (e.g. Fable) so new models
             // are priced/weighted instead of silently counting as free/unweighted.
             pricing = table.mergingMissingDefaults()
+            tableBeforeMerge = table == pricing ? nil : table
         }
         if defaults.object(forKey: Key.widgetScale) != nil {
             widgetScale = defaults.double(forKey: Key.widgetScale)
@@ -720,7 +725,10 @@ public final class MetricsStore {
         defaults.set(includeSubagents, forKey: Key.includeSubagents)
         defaults.set(countRepeatedLogLines, forKey: Key.countRepeatedLogLines)
         defaults.set(weightTokensByModel, forKey: Key.weightTokensByModel)
-        if let data = try? JSONEncoder().encode(pricing) {
+        // Until the fits are repriced the old table stays on disk, or quitting before the first scan
+        // would leave new prices beside old budgets for good. A table edited since is the user's.
+        let unmerged = tableBeforeMerge.flatMap { $0.mergingMissingDefaults() == pricing ? $0 : nil }
+        if let data = try? JSONEncoder().encode(unmerged ?? pricing) {
             defaults.set(data, forKey: Key.pricing)
         }
         defaults.set(widgetScale, forKey: Key.widgetScale)
@@ -1398,6 +1406,40 @@ public final class MetricsStore {
         // The stamps are refreshed in memory every pass so a calibration never goes stale while
         // the statusline is live, but a 30s timer must not rewrite `UserDefaults` forever.
         return moved || !calibrationWasPersisted
+    }
+
+    /// Move the US$ fits to the current prices after a build changed the default ones.
+    ///
+    /// A US$ fit is `cost ÷ %`, so old-price budgets under new-price costs misread by the price
+    /// change, and nothing refits a Calibrate-sheet fit under Custom. The usage behind the fit is
+    /// still in the logs, so the same usage at both tables gives the factor. The fit's own window
+    /// start isn't kept; the span before its stamp has the same model mix, which is all a ratio needs.
+    private func repriceFitsIfNeeded(entries: [UsageEntry]) {
+        guard let old = tableBeforeMerge, !entries.isEmpty else { return }
+        tableBeforeMerge = nil
+        // Under Plan the stored fields mirror the plan's figures, not a fit.
+        if !autoBudgetFromPlan {
+            let before = PriceResolver(old), after = PriceResolver(pricing)
+            func factor(_ stamp: Date, _ span: TimeInterval) -> Double? {
+                var was = 0.0, now = 0.0
+                for e in entries where e.timestamp >= stamp.addingTimeInterval(-span) && e.timestamp <= stamp {
+                    was += before.cost(for: e)
+                    now += after.cost(for: e)
+                }
+                return was > 0 && now > 0 ? now / was : nil
+            }
+            // No factor: stop calling the budget a fit, and let any usable reading replace it.
+            if let stamp = lastCalibratedAt, blockFitUnits.contains(.usd) {
+                if let f = factor(stamp, FiveHourBlockEngine.blockDuration) { costBudget *= f }
+                else { blockFitUnits.remove(.usd); blockFitPercent = nil }
+            }
+            if let stamp = weeklyCalibratedAt, weeklyFitUnits.contains(.usd) {
+                if let f = factor(stamp, WeeklyWindowEngine.weekDuration) { weeklyCostBudget *= f }
+                else { weeklyFitUnits.remove(.usd); weeklyFitPercent = nil }
+            }
+        }
+        if let data = try? JSONEncoder().encode(pricing) { defaults.set(data, forKey: Key.pricing) }
+        persistCalibration()
     }
 
     /// Exactly what `blockValue`/`weeklyValue` report — cost-weighted when that's on, raw work

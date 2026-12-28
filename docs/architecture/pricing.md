@@ -11,6 +11,9 @@ $0.10/$0.50, or $0.50/$2.50 for a prompt over 100k tokens, through `overPromptTo
 Cache-read multipliers matter more than headline rates — cache reads are ~97% of tokens.
 `mergingMissingDefaults()` adds new families *and* new overrides to a saved table, and swaps a saved
 override only if it equals an entry in `retiredDefaultOverrides` (our stale default, not a user edit).
+It also removes a long-prompt rate that lost its `overPromptTokens`: a build from before the key saves the
+table back without it. When the merge changes the table, `MetricsStore.repriceFitsIfNeeded` moves the
+fitted US$ budgets by the same usage's cost at both tables, once, and only then saves the new one.
 `throughDate` is read on a **Gregorian** calendar — on `Calendar.current` (Buddhist here) every dated
 override had lapsed in 1483, and the test helper shared the bug, so it passed. A new model that matches
 no override falls to its family's rate **silently**: Opus 5.6 did, at 2.5× its real cache-read price, so
