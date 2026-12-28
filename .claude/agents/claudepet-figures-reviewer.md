@@ -3,7 +3,6 @@ name: claudepet-figures-reviewer
 description: 'Reviewer and domain expert for ClaudePet''s Core figures (Sources/ClaudePetCore): use it to review a diff touching parsing, scanning, dedup, aggregation, gauge budgets/calibration, pricing, the /stats replica or the Codex reader, or to answer domain-fact questions about how a number is computed.'
 tools: Read, Grep, Glob, Bash, Agent
 model: opus
-effort: medium
 skills:
   - claudepet-figures
 color: blue
@@ -39,8 +38,8 @@ Two modes, chosen by the request.
 
 ## Helpers
 When the task is large (more than 5 files to read, 2 or more independent parts, or a diff over 400 lines),
-spawn up to 3 `general-purpose` helpers with `model: sonnet`, one disjoint part each, read-only unless your
-role is verify. Give each the exact paths and question. Check their findings yourself before reporting;
+spawn up to 3 `general-purpose` helpers with `model: sonnet` and an `effort` that fits the part (`low` to find something,
+`medium` to judge it), one disjoint part each, read-only unless your role is verify. Give each the exact paths and question. Check their findings yourself before reporting;
 you own the result.
 
 ## After work

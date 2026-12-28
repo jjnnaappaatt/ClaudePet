@@ -131,10 +131,7 @@ it bumps all three plus `CFBundleVersion`, and publishes that version's CHANGELO
 
 ## frontend/
 
-A self-contained HTML mirror of the widget for claude.ai/design (`/design-sync` skill). Each file's
-first line is a `<!-- @dsCard group="..." -->` marker; each inlines the same `:root` tokens so it
-renders with zero external requests. It's generated output — the mascot SVGs come from the same
-pixel logic as `MascotArt.swift`, so changing the mascot means regenerating rather than hand-editing.
+Generated HTML mirror of the widget for claude.ai/design; read `frontend/README.md` first. Regenerate it, never hand-edit.
 
 ## Agent skills
 
@@ -145,8 +142,7 @@ See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-The five canonical roles, unrenamed: `needs-triage`, `needs-info`, `ready-for-agent`,
-`ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+The five canonical role names, unrenamed; see `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
@@ -158,6 +154,7 @@ poteto-agent writes the code. Repo agents join at fixed points:
 - review: after verify and before `gh pr create`, and in /jjstack:doublej. Sort what it finds by Ticket scope in Feature loop.
 - spec: during /jjstack:jjflow, ask it the domain-fact questions the grill needs.
 - verify: run it during verify, next to the verify skill.
+Effort: picked per task and passed as the Agent call's `effort`; no agent file sets it. `low` to look something up or make a change a check proves; `medium` for ordinary review, verify and build work; `high` when the task touches auth, roles, secrets or other security, PII, consent, money, a schema or migration, or concurrency, or its answer settles a design choice. A skill that names an effort for the call wins.
 
 | Agent | Role | Covers |
 |---|---|---|
@@ -192,12 +189,21 @@ with the step-4 PR or name it as held for me.
 
 A mistake made twice goes to /pstack:correct instead, which enforces it in the code.
 
+## Repo lessons
+`.claude/skills/lessons/` holds this repo's own lessons (R###): what its gates, fixes and my corrections taught about
+this repo. Every session reads `.claude/skills/lessons/INDEX.md` before it starts work, and the lesson files whose line
+bears on that work. A correction from me in any session (a ticket, a gate, a plain chat) becomes the next R### here,
+shipped by step 4's PR. A lesson stays here by default: one repo's trouble is fixed in that repo, not in jjstack.
+It goes up to jjstack only when the same rule is an R### in two or more repos (`/jjstack:doublej #<spec> promote`),
+or when it proves a jjstack line false: then file it as an issue on jjnnaappaatt/jjstack, and never edit jjstack from here.
+
 ## Feature loop
-1. /jjstack:jjflow <idea>: grill, spec issue, tickets. The grill is the only place I am asked: its last answers set the slices and the spec's `Merge:` line. jjflow then starts one session per ticket and one /jjstack:doublej gate for the spec.
+1. /jjstack:jjflow <idea>: grill, spec issue, tickets. The grill asks me everything about the plan: its last answers set the slices and the spec's `Merge:` line. A question that comes up later reaches me in `Watch #<spec>`. jjflow then starts one session per ticket and one /jjstack:doublej gate for the spec.
 2. A ticket session runs /pstack:poteto-mode implement #<ticket> and ends at its PR. From there /jjstack:doublej owns CI, review threads and fixes.
-3. /jjstack:doublej #<spec> reviews each PR by its ticket's tier, fixes what fails (two rounds a ticket, then the PR is parked, open with a `jjstack gate: parked` comment) and starts the tickets a merge unblocks.
+3. /jjstack:doublej #<spec> reviews each PR by its ticket's tier, fixes what fails (two rounds a ticket, then the PR is parked, open with a `jjstack gate: parked` comment; a PR too big to fix goes back to its ticket) and starts the tickets a merge unblocks.
 4. Merges follow the spec's `Merge:` line: `auto` merges the PRs the gate proved clean, `auto-partial` also those proved only on a stand-in (their unproven lines listed in the verdict comment and the spec's closing notes); under `pick`, and for any PR that is not clean, I pick.
 Ticket scope: one ticket, one PR. Fix in that PR only what fails today against the ticket's acceptance criteria or a repo invariant. A problem main already has is this PR's to fix when the PR copies it, moves it or newly reaches it, as the gate blocks on those; it is never "pre-existing" then. A repo invariant outranks an acceptance line: when a line (parity with main, the same output as before) would keep an invariant broken, fix the code, change that line's test, and name the conflict beside the line in the PR body. Hardening, a risk from some later edit, and any other finding, from any reviewer, go under a `Not in this PR` heading in the PR body, one line each with file and line; a ticket session files no issue for them. /jjstack:doublej fixes the small ones on the PR and lists the rest in the spec's closing comment; none becomes an issue. An acceptance line never goes there. A new session or PR starts only when I ask for one. A bug outside the ticket that cannot wait comes to me as a question, with its issue already filed. Judge "cannot wait" by naming every live path the bug or finding breaks, and whether it bites before the next /jjstack:jjflow round or a fixed field date. A broken sign-in, claim or token link always cannot wait.
+Merge default: auto
 Lessons: see Learning loop. Repeated mistakes: /pstack:correct
 
 Verification: `.claude/skills/verify-claudepet/` drives the app headlessly (see its SKILL.md). Never verify with

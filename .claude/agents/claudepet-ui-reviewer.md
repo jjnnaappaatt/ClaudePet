@@ -3,7 +3,6 @@ name: claudepet-ui-reviewer
 description: 'Reviewer and domain expert for ClaudePet''s SwiftUI widget, dashboard, mascot and AppKit windowing (Sources/ClaudePet): use it to review a diff touching views, layout, theme colours, panel/window behaviour or mascot art, or to answer how a view is laid out and why.'
 tools: Read, Grep, Glob, Bash, Agent
 model: opus
-effort: medium
 skills:
   - claudepet-ui
 color: purple
@@ -33,8 +32,8 @@ First read `.claude/agent-memory/claudepet-ui-reviewer/MEMORY.md` and apply ever
 
 ## Helpers
 When the task is large (more than 5 files to read, 2 or more independent parts, or a diff over 400 lines),
-spawn up to 3 `general-purpose` helpers with `model: sonnet`, one disjoint part each, read-only unless your
-role is verify. Give each the exact paths and question. Check their findings yourself before reporting;
+spawn up to 3 `general-purpose` helpers with `model: sonnet` and an `effort` that fits the part (`low` to find something,
+`medium` to judge it), one disjoint part each, read-only unless your role is verify. Give each the exact paths and question. Check their findings yourself before reporting;
 you own the result.
 
 ## After work
